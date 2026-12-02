@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>STEAL A PC 3D</title>
+  <link rel="icon" type="image/x-icon" href="app/icon.ico">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // Cek WebGL sebelum modul dimuat agar pesan error selalu tampil.
+    (function () {
+      var ok = false;
+      try {
+        var c = document.createElement('canvas');
+        var gl = c.getContext('webgl2') || c.getContext('webgl');
+        ok = !!(window.WebGLRenderingContext && gl);
+        if (gl && gl.getExtension) {
+          var lose = gl.getExtension('WEBGL_lose_context');
+          if (lose) lose.loseContext();
+        }
+      } catch (e) { ok = false; }
+      window.__WEBGL_OK__ = ok;
+      function showErr(id) {
+        var l = document.getElementById('loading');
+        if (l) l.classList.add('hidden');
+        var el = document.getElementById(id);
+        if (el) el.classList.remove('hidden');
+      }
+      document.addEventListener('DOMContentLoaded', function () {
+        if (!ok) { showErr('webgl-error'); return; }
+        setTimeout(function () {
+          if (!window.__STEALAPC_BOOTED__) showErr('cdn-error');
+        }, 20000);
+      });
+    })();
+  </script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas" tabindex="0"></canvas>
+
+  <!-- ERROR -->
+  <div id="webgl-error" class="screen hidden">
+    <div class="panel error-panel">
+      <h2>WebGL Tidak Tersedia</h2>
+      <p>Browser atau perangkatmu tidak mendukung WebGL, sehingga <b>STEAL A PC 3D</b> tidak bisa dijalankan.</p>
+      <p>Coba gunakan Chrome, Edge, atau Firefox versi terbaru, lalu aktifkan <i>akselerasi perangkat keras</i> di pengaturan browser.</p>
+    </div>
+  </div>
+  <div id="cdn-error" class="screen hidden">
+    <div class="panel error-panel">
+      <h2>Gagal Memuat Game</h2>
+      <p>Library Three.js tidak bisa dimuat dari CDN. Periksa koneksi internet, lalu muat ulang halaman.</p>
+      <p>Pastikan juga game dibuka lewat <b>static server</b> (bukan file://).</p>
+    </div>
+  </div>
+  <div id="fatal-error" class="screen hidden">
+    <div class="panel error-panel">
+      <h2>Terjadi Kesalahan</h2>
+      <p id="fatal-text">Game gagal dimulai.</p>
+    </div>
+  </div>
+
+  <!-- LOADING -->
+  <div id="loading" class="screen">
+    <div class="logo">STEAL A PC <span>3D</span></div>
+    <div class="loadbar"><div id="load-fill"></div></div>
+    <div id="load-tip" class="tip">Memuat Green Lab...</div>
+  </div>
+
+  <!-- MENU UTAMA -->
+  <div id="menu" class="screen hidden">
+    <div class="menu-card">
+      <div class="logo big">STEAL A PC <span>3D</span></div>
+      <div class="subtitle">Rebut komponen dari Silicon Realm. Rakit PC impian.</div>
+      <button id="btn-start" class="btn primary">Mulai</button>
+      <button id="btn-continue" class="btn">Lanjutkan</button>
+      <button id="btn-fullscreen" class="btn">Layar Penuh (F11)</button>
+      <button id="btn-controls" class="btn">Kontrol</button>
+      <button id="btn-reset" class="btn danger">Reset Save</button>
+      <div class="version">v2.0 &bull; Three.js r160</div>
+    </div>
+  </div>
+
+  <!-- KONTROL -->
+  <div id="controls-panel" class="screen hidden">
+    <div class="panel">
+      <h2>Kontrol (Keyboard &amp; Controller Xbox / PS)</h2>
+      <div class="controls-scroll">
+        <table class="controls-table">
+          <thead><tr><th>Keyboard &amp; Mouse</th><th>Xbox / PS</th><th>Aksi</th></tr></thead>
+          <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td><kbd>L-Stick</kbd></td><td>Bergerak (analog 360&deg;)</td></tr>
+          <tr><td><kbd>Mouse</kbd></td><td><kbd>R-Stick</kbd></td><td>Bidik crosshair bebas (Marksman/Hacker/Chaos/RPG/Cyclops) &amp; putar kamera</td></tr>
+          <tr><td><kbd>Klik Kanan</kbd> + Geser</td><td><kbd>LT</kbd> / <kbd>L2</kbd> + R-Stick</td><td>Putar kamera / bidik crosshair presisi</td></tr>
+          <tr><td><kbd>Klik Kiri</kbd></td><td><kbd>RT</kbd> / <kbd>R2</kbd></td><td>Serang / tembak / lempar rantai</td></tr>
+          <tr><td><kbd>Q</kbd> / <kbd>F</kbd></td><td><kbd>LB</kbd><kbd>RB</kbd> / <kbd>L1</kbd><kbd>R1</kbd></td><td>Skill 1 &amp; Skill 2 unik role</td></tr>
+          <tr><td><kbd>Spasi</kbd></td><td><kbd>A</kbd> / <kbd>&#10005;</kbd></td><td>Lompat</td></tr>
+          <tr><td><kbd>Shift</kbd></td><td><kbd>L3</kbd></td><td>Sprint (toggle di controller)</td></tr>
+          <tr><td><kbd>E</kbd></td><td><kbd>Y</kbd> / <kbd>&#9651;</kbd></td><td>Interaksi (portal, NPC, peti, pasang PC, beri makan koi)</td></tr>
+          <tr><td><kbd>R</kbd></td><td><kbd>X</kbd> / <kbd>&#9633;</kbd></td><td>Reload (Marksman)</td></tr>
+          <tr><td><kbd>1</kbd> <kbd>2</kbd></td><td><kbd>D-Pad &#9664; &#9654;</kbd></td><td>Repair Kit &amp; Energy Drink</td></tr>
+          <tr><td><kbd>V</kbd> / <kbd>Scroll</kbd></td><td><kbd>R3</kbd> / <kbd>D-Pad &#9650;&#9660;</kbd></td><td>Kamera 1st/3rd Person &amp; Zoom</td></tr>
+          <tr><td><kbd>I</kbd></td><td><kbd>View</kbd> / <kbd>Share</kbd></td><td>Inventori &amp; perlengkapan</td></tr>
+          <tr><td><kbd>K</kbd></td><td>&mdash;</td><td>Buka Katalog Skin (R.E.P.O. / Naruto / X-Men)</td></tr>
+          <tr><td><kbd>C</kbd> / <kbd>M</kbd> / <kbd>ESC</kbd></td><td><kbd>Options</kbd> / <kbd>B</kbd></td><td>Kunci kamera / Mute / Pause &amp; Kembali</td></tr>
+        </table>
+      </div>
+      <button id="btn-controls-close" class="btn primary">Kembali</button>
+    </div>
+  </div>
+
+  <!-- KONFIRMASI -->
+  <div id="confirm" class="screen hidden">
+    <div class="panel small">
+      <h2 id="confirm-title">Yakin?</h2>
+      <p id="confirm-text"></p>
+      <div class="row">
+        <button id="confirm-yes" class="btn danger">Ya</button>
+        <button id="confirm-no" class="btn">Batal</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- INTRO -->
+  <div id="intro" class="screen hidden">
+    <div id="intro-crawl"></div>
+    <div class="intro-skip">Klik / Spasi untuk lewati</div>
+  </div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-tl">
+      <div class="role-badge"><span id="hud-role-dot" class="dot"></span><span id="hud-role">Assassin</span></div>
+      <div class="bar hp">
+        <div class="lag" id="hp-lag"></div>
+        <div class="fill" id="hp-fill"></div>
+        <span class="bar-text" id="hp-text">100 / 100</span>
+      </div>
+      <div class="bar st">
+        <div class="fill" id="st-fill"></div>
+        <span class="bar-text small">STAMINA</span>
+      </div>
+      <div id="hud-lives" class="lives hidden"></div>
+    </div>
+    <div class="hud-tr">
+      <div class="cur cuda"><b>CUDA</b><span id="cuda-val">0</span><small id="cuda-rate"></small></div>
+      <div class="cur scrap"><b>SCRAP</b><span id="scrap-val">0</span></div>
+      <div class="cur crystal" id="hud-crystal-box" title="Klik atau tekan K untuk buka Katalog Skin"><b>&#128142; KRISTAL</b><span id="crystal-val">0</span><small>[K] Skin</small></div>
+      <div class="cur gen"><b>GEN</b><span id="gen-val">1</span></div>
+    </div>
+    <div id="objective" class="objective">
+      <div class="obj-title">OBJEKTIF</div>
+      <div id="obj-text"></div>
+    </div>
+    <div id="bossbar" class="hidden">
+      <div id="boss-name">BOSS</div>
+      <div class="bbar"><div id="boss-lag"></div><div id="boss-fill"></div></div>
+    </div>
+    <div class="hud-bottom">
+      <div id="skill" class="skill">
+        <div class="skill-ring" id="skill-ring"><span class="key">Q</span><span id="skill-cd-text"></span></div>
+        <div id="skill-name" class="skill-name">Skill 1</div>
+      </div>
+      <div id="skill2" class="skill">
+        <div class="skill-ring" id="skill2-ring"><span class="key">F</span><span id="skill2-cd-text"></span></div>
+        <div id="skill2-name" class="skill-name">Skill 2</div>
+      </div>
+      <div class="hotbar">
+        <div class="hot" id="hot-1"><span class="key">1</span><div class="icon repair"></div><span class="name">Repair Kit</span><span class="count" id="hot-1-count">0</span></div>
+        <div class="hot" id="hot-2"><span class="key">2</span><div class="icon energy"></div><span class="name">Energy Drink</span><span class="count" id="hot-2-count">0</span></div>
+        <div class="hot empty" id="hot-3"><span class="key">3</span><div class="icon none"></div><span class="name">Kosong</span><span class="count" id="hot-3-count"></span></div>
+      </div>
+      <div id="ammo" class="ammo hidden"></div>
+    </div>
+    <div id="buffs" class="buffs"></div>
+    <div id="crosshair" class="hidden">
+      <span class="ch-ring"></span>
+      <span class="ch-t"></span>
+      <span class="ch-b"></span>
+      <span class="ch-l"></span>
+      <span class="ch-r"></span>
+      <span class="ch-dot"></span>
+    </div>
+    <div id="lock-hint" class="lock-hint hidden">Klik layar untuk mengunci mouse &bull; atau tahan klik &amp; geser</div>
+    <div id="damage-layer"></div>
+  </div>
+
+  <div id="prompt" class="hidden"></div>
+  <div id="dialog-bubble" class="hidden">
+    <div class="who" id="dialog-who">Teknisi Bot</div>
+    <div id="dialog-text"></div>
+    <div class="hint">[E] lanjut</div>
+  </div>
+  <div id="popups"></div>
+  <div id="toasts"></div>
+
+  <!-- PAUSE -->
+  <div id="pause" class="screen hidden">
+    <div class="panel">
+      <h2>Pause</h2>
+      <div class="setting">
+        <label for="set-sens">Sensitivitas Mouse</label>
+        <input type="range" id="set-sens" min="0.2" max="3" step="0.05" value="1">
+        <span id="set-sens-val">1.00</span>
+      </div>
+      <div class="setting">
+        <label for="set-vol">Volume</label>
+        <input type="range" id="set-vol" min="0" max="100" step="1" value="70">
+        <span id="set-vol-val">70%</span>
+      </div>
+      <div class="setting">
+        <label for="set-quality">Kualitas Grafis</label>
+        <select id="set-quality">
+          <option value="fhd">Full HD (1080p)</option>
+          <option value="high">Tinggi (720p)</option>
+          <option value="low">Rendah (Performa)</option>
+        </select>
+        <span></span>
+      </div>
+      <div class="setting">
+        <label for="set-mute">Mute Suara</label>
+        <input type="checkbox" id="set-mute">
+        <span></span>
+      </div>
+      <div class="col">
+        <button id="pause-resume" class="btn primary">Lanjutkan</button>
+        <button id="pause-fullscreen" class="btn">Layar Penuh (F11)</button>
+        <button id="pause-controls" class="btn">Kontrol</button>
+        <button id="pause-menu" class="btn danger">Simpan &amp; ke Menu Utama</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- INVENTORI & PERLENGKAPAN -->
+  <div id="inv-modal" class="screen hidden">
+    <div class="panel wide">
+      <div class="panel-head">
+        <h2>Inventori &amp; Perlengkapan</h2>
+        <button id="inv-close" class="btn small-btn">Tutup (I)</button>
+      </div>
+      <div id="inv-stats" class="stats-bar"></div>
+      <div class="inv-section-title">TERPASANG (4 SLOT)</div>
+      <div id="inv-equipped" class="equip-grid"></div>
+      <div class="inv-section-title">TAS (<span id="inv-count">0</span>/24)</div>
+      <div id="inv-bag" class="bag-grid"></div>
+    </div>
+  </div>
+
+  <!-- ARMORY & UPGRADE -->
+  <div id="armory-modal" class="screen hidden">
+    <div class="panel wide">
+      <div class="panel-head">
+        <h2>Armory &amp; Upgrade (+0 s/d +10)</h2>
+        <button id="armory-close" class="btn small-btn">Tutup</button>
+      </div>
+      <div class="armory-cur">
+        <span>Scrap: <b id="armory-scrap">0</b></span>
+        <span>CUDA: <b id="armory-cuda">0</b></span>
+      </div>
+      <div class="armory-layout">
+        <div id="armory-list" class="armory-list"></div>
+        <div id="armory-detail" class="armory-detail">Pilih item untuk melihat perbandingan stat dan biaya upgrade.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TERMINAL GENERASI KOMPONEN -->
+  <div id="gen-modal" class="screen hidden">
+    <div class="panel wide">
+      <div class="panel-head">
+        <h2>Terminal Generasi Komponen (Gen 1 &ndash; Gen 8)</h2>
+        <button id="gen-close" class="btn small-btn">Tutup</button>
+      </div>
+      <div class="armory-cur">
+        <span>Generasi Aktif: <b id="gen-modal-active">Gen 1</b></span>
+        <span>CUDA Kamu: <b id="gen-modal-cuda">0</b></span>
+      </div>
+      <div id="gen-grid" class="gen-grid"></div>
+    </div>
+  </div>
+
+  <!-- KATALOG SKIN (ORIGINAL R.E.P.O., NARUTO, X-MEN) -->
+  <div id="skin-modal" class="screen hidden">
+    <div class="panel wide">
+      <div class="panel-head">
+        <h2>Katalog Skin Karakter</h2>
+        <button id="skin-close" class="btn small-btn">Tutup (K)</button>
+      </div>
+      <div class="skin-topbar">
+        <div class="skin-crystal-pill">&#128142; Kristal Skin: <b id="skin-modal-crystals">0</b></div>
+        <div class="skin-hint">Selesaikan Raid (Cyber / Es / Lava / BINUS / Dungeon) &rarr; dapat <b>+1 Kristal</b> untuk tukar <b>1 Skin</b> pilihanmu!</div>
+      </div>
+      <div id="skin-tabs" class="skin-tabs"></div>
+      <div id="skin-grid" class="skin-grid"></div>
+    </div>
+  </div>
+
+  <!-- PILIH CPU (STAGE 4) -->
+  <div id="cpu-modal" class="screen hidden">
+    <div class="panel">
+      <h2>Pilih Prosesor Hadiah Stage 4</h2>
+      <p>Kemenangan di CPU Core Fortress memberimu satu prosesor. Pilih merek untuk bonus pasif saat terpasang di PC:</p>
+      <div class="cpu-grid">
+        <button id="btn-cpu-intel" class="cpu-card intel">
+          <div class="cpu-brand">INTEL</div>
+          <div id="cpu-intel-name" class="cpu-name">i3-10100</div>
+          <div class="cpu-bonus">+10% Kecepatan Serang</div>
+        </button>
+        <button id="btn-cpu-amd" class="cpu-card amd">
+          <div class="cpu-brand">AMD</div>
+          <div id="cpu-amd-name" class="cpu-name">Ryzen 3 3100</div>
+          <div class="cpu-bonus">+10% HP Maksimum</div>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- STAGE CLEAR -->
+  <div id="clear-modal" class="screen hidden">
+    <div class="panel small">
+      <h2>STAGE CLEAR!</h2>
+      <div id="clear-title" class="clear-sub"></div>
+      <div id="clear-stats" class="summary-box"></div>
+      <button id="btn-clear-hub" class="btn primary">Kembali ke Green Lab</button>
+    </div>
+  </div>
+
+  <!-- GAME OVER -->
+  <div id="gameover-modal" class="screen hidden">
+    <div class="panel small error-panel">
+      <h2>GAME OVER</h2>
+      <p>Nyawamu habis! Kamu dikembalikan ke Green Lab.</p>
+      <p>Loot biasa dari run ini hilang, tetapi <b>komponen PC yang sudah didapat tidak pernah hilang</b>.</p>
+      <button id="btn-gameover-hub" class="btn primary">Kembali ke Green Lab</button>
+    </div>
+  </div>
+
+  <!-- ENDING GEN 1 -->
+  <div id="ending-modal" class="screen hidden">
+    <div class="panel">
+      <h2>PC IMPIAN TERAKIT!</h2>
+      <p>Selamat, Builder! Kamu berhasil menaklukkan seluruh Silicon Realm Gen 1, mengalahkan Jensen Huang, dan menyalakan PC impianmu!</p>
+      <div id="ending-stats" class="summary-box"></div>
+      <p><b>Generasi 2 (Mid-Range)</b> kini telah terbuka di Terminal Generasi dengan tantangan dan CUDA/detik yang jauh lebih tinggi!</p>
+      <button id="btn-ending-continue" class="btn primary">Lanjut ke Generasi Berikutnya</button>
+    </div>
+  </div>
+
+  <!-- HIDDEN HIMTI ADMIN PANEL (hanya muncul setelah mengetik 'himti') -->
+  <button id="admin-pill" class="hidden" title="Buka HIMTI Admin Panel (F9)">&#9889; HIMTI ADMIN</button>
+  <div id="admin-panel" class="hidden">
+    <div class="adm-head">
+      <div class="adm-title">&#9889; HIMTI ADMIN PANEL</div>
+      <button id="admin-close" class="adm-close" title="Sembunyikan Panel">&times;</button>
+    </div>
+    <div class="adm-body">
+      <div class="adm-row">
+        <div>
+          <div class="adm-lbl">Mode Terbang (Fly)</div>
+          <div class="adm-sub">Spasi: Naik &bull; Ctrl / Z: Turun &bull; Shift: Turbo</div>
+        </div>
+        <button id="adm-fly" class="adm-toggle">OFF</button>
+      </div>
+      <div class="adm-slider-row">
+        <label for="adm-fly-spd">Kecepatan Terbang</label>
+        <input type="range" id="adm-fly-spd" min="1" max="4" step="0.2" value="1.8">
+        <span id="adm-fly-spd-val">1.8x</span>
+      </div>
+      <div class="adm-row">
+        <div class="adm-lbl">God Mode (Kebal Damage)</div>
+        <button id="adm-god" class="adm-toggle">OFF</button>
+      </div>
+      <div class="adm-row">
+        <div class="adm-lbl">Super Speed (2.2x)</div>
+        <button id="adm-speed" class="adm-toggle">OFF</button>
+      </div>
+      <div class="adm-row">
+        <div class="adm-lbl">No Cooldown (Skill Q/F)</div>
+        <button id="adm-nocd" class="adm-toggle">OFF</button>
+      </div>
+      <div class="adm-row">
+        <div class="adm-lbl">Admin Damage (10x)</div>
+        <button id="adm-dmg" class="adm-toggle">OFF</button>
+      </div>
+      <div class="adm-actions">
+        <button id="adm-cuda" class="adm-btn">+10K CUDA</button>
+        <button id="adm-scrap" class="adm-btn">+5K Scrap</button>
+        <button id="adm-heal" class="adm-btn">Heal 100%</button>
+        <button id="adm-gen" class="adm-btn">Unlock Gen 1-8</button>
+        <button id="adm-crystal" class="adm-btn" style="grid-column: span 2;">+5 &#128142; Kristal Skin</button>
+      </div>
+      <div class="adm-foot">Ketik <b>himti</b> atau tekan <b>F9</b> untuk sembunyikan/tampilkan panel.</div>
+    </div>
+  </div>
+
+  <!-- OVERLAY JUMPSCARE & FLASH MERAH -->
+  <div id="nyam-overlay" class="hidden">
+    <div class="nyam-text">NYAM!!<br>DIMAKAN JENSEN HUANG!</div>
+  </div>
+  <div id="red-flash"></div>
+
+  <div id="fade"></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

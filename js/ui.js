@@ -1,0 +1,673 @@
+// ui.js — semua UI DOM: loading, menu, HUD, prompt, pop-up, toast, dialog bubble, pause, inventori, armory, stage clear, ending, fade.
+import {
+  EQUIP_SLOTS, EQUIP_NAMES, RARITIES, GENS, MAX_GEN, MAX_UPGRADE,
+  SKINS, SKIN_CATEGORIES, SKIN_ORDER, DEFAULT_SKIN,
+  itemStat, computeStats, computeCudaRate, upgradeCost, sellValue, formatStatLine, formatNum
+} from './items.js';
+
+export const TIPS = [
+  'Tips: Tahan Shift untuk sprint, tapi perhatikan bar Stamina.',
+  'Tips: Tekan V untuk berganti kamera orang pertama / ketiga.',
+  'Tips: Komponen PC tidak pernah hilang, walaupun kamu kalah di dungeon.',
+  'Tips: Pasang 4 komponen di PC Build Station agar PC menyala dan farming CUDA.',
+  'Tips: Prosesor Intel menambah kecepatan serang 10%, AMD menambah HP maksimum 10%.',
+  'Tips: Komponen duplikat otomatis dikonversi jadi bonus CUDA (500 x Gen).',
+  'Tips: Upgrade perlengkapan di Armory memakai Scrap dan CUDA.',
+  'Tips: Jensen Huang punya serangan "Nyam Grab". Menjauh saat telegraf muncul!',
+  'Tips: Gunakan skill Q di saat genting. Tiap role punya skill berbeda.',
+  'Tips: Farming offline tetap berjalan maksimal 30 menit dengan efisiensi 50%.',
+  'Tips: Scroll mouse untuk zoom. Zoom mentok ke dalam = mode orang pertama.',
+  'Tips: Role bisa diganti kapan saja di pedestal Green Lab.',
+  'Lore: Silicon Realm dulunya surga para Builder sebelum disegel Jensen Huang.',
+  'Lore: Teknisi Bot adalah satu-satunya mesin di Green Lab yang lolos dari segel Jensen.'
+];
+
+const IDS = [
+  'webgl-error', 'fatal-error', 'fatal-text', 'loading', 'load-fill', 'load-tip', 'menu', 'btn-start', 'btn-continue',
+  'btn-fullscreen', 'btn-controls', 'btn-reset', 'controls-panel', 'btn-controls-close', 'confirm', 'confirm-title', 'confirm-text',
+  'confirm-yes', 'confirm-no', 'intro', 'intro-crawl', 'hud', 'hud-role-dot', 'hud-role', 'hp-lag', 'hp-fill',
+  'hp-text', 'st-fill', 'hud-lives', 'cuda-val', 'cuda-rate', 'scrap-val', 'hud-crystal-box', 'crystal-val', 'gen-val', 'objective', 'obj-text',
+  'bossbar', 'boss-name', 'boss-lag', 'boss-fill', 'skill-ring', 'skill-cd-text', 'skill-name',
+  'skill2-ring', 'skill2-cd-text', 'skill2-name', 'hot-1', 'hot-2',
+  'hot-3', 'hot-1-count', 'hot-2-count', 'hot-3-count', 'ammo', 'buffs', 'crosshair', 'lock-hint', 'damage-layer',
+  'prompt', 'dialog-bubble', 'dialog-who', 'dialog-text', 'popups', 'toasts', 'pause', 'set-sens', 'set-sens-val',
+  'set-vol', 'set-vol-val', 'set-quality', 'set-mute', 'pause-resume', 'pause-fullscreen', 'pause-controls', 'pause-menu', 'fade',
+  'inv-modal', 'inv-close', 'inv-stats', 'inv-equipped', 'inv-count', 'inv-bag',
+  'armory-modal', 'armory-close', 'armory-scrap', 'armory-cuda', 'armory-list', 'armory-detail',
+  'gen-modal', 'gen-close', 'gen-modal-active', 'gen-modal-cuda', 'gen-grid',
+  'skin-modal', 'skin-close', 'skin-modal-crystals', 'skin-tabs', 'skin-grid',
+  'cpu-modal', 'btn-cpu-intel', 'btn-cpu-amd', 'cpu-intel-name', 'cpu-amd-name',
+  'clear-modal', 'clear-title', 'clear-stats', 'btn-clear-hub',
+  'gameover-modal', 'btn-gameover-hub',
+  'ending-modal', 'ending-stats', 'btn-ending-continue',
+  'nyam-overlay', 'red-flash',
+  'admin-pill', 'admin-panel', 'admin-close',
+  'adm-fly', 'adm-fly-spd', 'adm-fly-spd-val', 'adm-god', 'adm-speed', 'adm-nocd', 'adm-dmg',
+  'adm-cuda', 'adm-scrap', 'adm-heal', 'adm-gen', 'adm-crystal'
+];
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+export class UI {
+  constructor() {
+    this.el = {};
+    for (const id of IDS) this.el[id] = document.getElementById(id);
+    this.hp = 1;
+    this.hpLag = 1;
+    this.st = 1;
+    this.boss = 1;
+    this.bossLag = 1;
+    this.cache = {};
+    this.promptText = null;
+    this.bubbleVisible = false;
+    this.controlsReturn = null;
+    this.fadeTimer = 0;
+  }
+
+  show(id) { this.el[id].classList.remove('hidden'); }
+  hide(id) { this.el[id].classList.add('hidden'); }
+  isVisible(id) { return !this.el[id].classList.contains('hidden'); }
+
+  // Tulis ke DOM hanya jika nilainya berubah.
+  _set(key, value, fn) {
+    if (this.cache[key] === value) return;
+    this.cache[key] = value;
+    fn(value);
+  }
+
+  randomTip() { return TIPS[Math.floor(Math.random() * TIPS.length)]; }
+
+  showWebGLError() {
+    this.hide('loading');
+    this.show('webgl-error');
+  }
+  showFatal(msg) {
+    this.hide('loading');
+    this.el['fatal-text'].textContent = msg;
+    this.show('fatal-error');
+  }
+
+  setLoading(p, tip) {
+    this.el['load-fill'].style.width = Math.round(Math.min(1, Math.max(0, p)) * 100) + '%';
+    if (tip) this.el['load-tip'].textContent = tip;
+  }
+
+  showMenu(hasSave) {
+    this.el['btn-continue'].disabled = !hasSave;
+    this.show('menu');
+  }
+
+  confirm(title, text) {
+    return new Promise((resolve) => {
+      this.el['confirm-title'].textContent = title;
+      this.el['confirm-text'].textContent = text;
+      this.show('confirm');
+      const yesBtn = this.el['confirm-yes'];
+      const noBtn = this.el['confirm-no'];
+      const cleanup = () => {
+        this.hide('confirm');
+        yesBtn.removeEventListener('click', yes);
+        noBtn.removeEventListener('click', no);
+      };
+      const yes = () => { cleanup(); resolve(true); };
+      const no = () => { cleanup(); resolve(false); };
+      yesBtn.addEventListener('click', yes);
+      noBtn.addEventListener('click', no);
+    });
+  }
+
+  toast(msg, ms = 2400) {
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = msg;
+    const box = this.el.toasts;
+    box.appendChild(t);
+    while (box.children.length > 4) box.removeChild(box.firstChild);
+    setTimeout(() => t.classList.add('out'), ms);
+    setTimeout(() => { if (t.parentNode) t.parentNode.removeChild(t); }, ms + 450);
+  }
+
+  popup({ kicker = '', title = '', sub = '', color = '#76b900', big = false, ms = 3300 }) {
+    const p = document.createElement('div');
+    p.className = 'popup' + (big ? ' big' : '');
+    p.style.setProperty('--c', color);
+    p.innerHTML =
+      (kicker ? `<div class="p-kicker">${escapeHtml(kicker)}</div>` : '') +
+      `<div class="p-title">${escapeHtml(title)}</div>` +
+      (sub ? `<div class="p-sub">${escapeHtml(sub)}</div>` : '');
+    const box = this.el.popups;
+    box.appendChild(p);
+    while (box.children.length > 3) box.removeChild(box.firstChild);
+    setTimeout(() => { if (p.parentNode) p.parentNode.removeChild(p); }, ms);
+  }
+
+  setPrompt(text) {
+    const dev = this.inputDevice || 'kbm';
+    const keySig = (text || '') + '|' + dev;
+    if (keySig === this.promptText) return;
+    this.promptText = keySig;
+    const el = this.el.prompt;
+    if (!text) { el.classList.add('hidden'); return; }
+    // Format: "[E] teks" -> tombol adaptif (E / Y Xbox / △ PS).
+    const m = /^\[(\w+)\]\s*(.*)$/.exec(text);
+    if (m) {
+      let btn = m[1];
+      if (btn === 'E') btn = dev === 'ps' ? '\u25B3' : dev === 'xbox' ? 'Y' : 'E';
+      el.innerHTML = `<span class="k">${escapeHtml(btn)}</span>${escapeHtml(m[2])}`;
+    } else {
+      el.textContent = text;
+    }
+    el.classList.remove('hidden');
+    // ulang animasi scale-in
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
+  }
+
+  setObjective(text) {
+    this._set('obj', text, (v) => { this.el['obj-text'].textContent = v; });
+  }
+
+  showBubble(name, text) {
+    this.el['dialog-who'].textContent = name;
+    this.el['dialog-text'].textContent = text;
+    this.show('dialog-bubble');
+    this.bubbleVisible = true;
+  }
+  hideBubble() {
+    this.hide('dialog-bubble');
+    this.bubbleVisible = false;
+  }
+  positionBubble(x, y, visible) {
+    const el = this.el['dialog-bubble'];
+    if (!this.bubbleVisible) return;
+    el.style.visibility = visible ? 'visible' : 'hidden';
+    el.style.left = Math.round(x) + 'px';
+    el.style.top = Math.round(y) + 'px';
+  }
+
+  fadeTo(opacity, ms = 400) {
+    return new Promise((resolve) => {
+      const el = this.el.fade;
+      el.style.transition = `opacity ${ms}ms ease`;
+      el.style.pointerEvents = opacity > 0.5 ? 'auto' : 'none';
+      void el.offsetWidth;
+      el.style.opacity = String(opacity);
+      clearTimeout(this.fadeTimer);
+      this.fadeTimer = setTimeout(resolve, ms + 20);
+    });
+  }
+
+  startIntro(lines) {
+    const crawl = this.el['intro-crawl'];
+    crawl.innerHTML = lines.map((l) => (l.title ? `<p class="title">${l.html}</p>` : `<p>${escapeHtml(l.text)}</p>`)).join('');
+    crawl.style.animation = 'none';
+    void crawl.offsetWidth;
+    crawl.style.animation = '';
+    this.show('intro');
+  }
+  endIntro() { this.hide('intro'); }
+
+  showControls(returnTo) {
+    this.controlsReturn = returnTo || null;
+    this.show('controls-panel');
+  }
+
+  showPause(settings) {
+    this.syncSettings(settings);
+    this.show('pause');
+  }
+  hidePause() { this.hide('pause'); }
+
+  syncSettings(s) {
+    this.el['set-sens'].value = String(s.sensitivity);
+    this.el['set-sens-val'].textContent = Number(s.sensitivity).toFixed(2);
+    this.el['set-vol'].value = String(Math.round(s.volume * 100));
+    this.el['set-vol-val'].textContent = Math.round(s.volume * 100) + '%';
+    this.el['set-quality'].value = s.quality;
+    this.el['set-mute'].checked = !!s.muted;
+  }
+
+  bindSettings(onChange) {
+    this.el['set-sens'].addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      this.el['set-sens-val'].textContent = v.toFixed(2);
+      onChange({ sensitivity: v });
+    });
+    this.el['set-vol'].addEventListener('input', (e) => {
+      const v = parseInt(e.target.value, 10);
+      this.el['set-vol-val'].textContent = v + '%';
+      onChange({ volume: v / 100 });
+    });
+    this.el['set-quality'].addEventListener('change', (e) => onChange({ quality: e.target.value }));
+    this.el['set-mute'].addEventListener('change', (e) => onChange({ muted: e.target.checked }));
+  }
+
+  flashHotbar(n) {
+    const el = this.el['hot-' + n];
+    if (!el) return;
+    el.classList.add('used');
+    setTimeout(() => el.classList.remove('used'), 140);
+  }
+
+  // Dipanggil tiap frame saat bermain. s = objek status HUD.
+  updateHUD(dt, s) {
+    const hpT = s.maxHp > 0 ? Math.max(0, Math.min(1, s.hp / s.maxHp)) : 0;
+    const k = Math.min(1, dt * 10);
+    this.hp += (hpT - this.hp) * k;
+    if (hpT > this.hpLag) this.hpLag = hpT;
+    else this.hpLag += (hpT - this.hpLag) * Math.min(1, dt * 2.2);
+    this.st += (s.stamina / 100 - this.st) * k;
+
+    this._set('hpw', (this.hp * 100).toFixed(1), (v) => { this.el['hp-fill'].style.width = v + '%'; });
+    this._set('hplag', (this.hpLag * 100).toFixed(1), (v) => { this.el['hp-lag'].style.width = v + '%'; });
+    this._set('stw', (this.st * 100).toFixed(1), (v) => { this.el['st-fill'].style.width = v + '%'; });
+    this._set('hpt', `${Math.ceil(s.hp)} / ${s.maxHp}`, (v) => { this.el['hp-text'].textContent = v; });
+    this._set('hplow', hpT < 0.3, (v) => { this.el['hp-fill'].parentNode.classList.toggle('low', v); });
+
+    this._set('role', s.roleName, (v) => { this.el['hud-role'].textContent = v; });
+    this._set('rolec', s.roleColor, (v) => { this.el['hud-role-dot'].style.background = v; });
+    this._set('cuda', s.cudaText, (v) => { this.el['cuda-val'].textContent = v; });
+    this._set('cudar', s.cudaRateText, (v) => { this.el['cuda-rate'].textContent = v; });
+    this._set('scrap', s.scrapText, (v) => { this.el['scrap-val'].textContent = v; });
+    this._set('crys', s.crystalText !== undefined ? s.crystalText : '0', (v) => { if (this.el['crystal-val']) this.el['crystal-val'].textContent = v; });
+    this._set('gen', s.genText, (v) => { this.el['gen-val'].textContent = v; });
+
+    this._set('skn', s.skillName, (v) => { this.el['skill-name'].textContent = v; });
+    this._set('skp', Math.round(s.skillFrac * 100), (v) => { this.el['skill-ring'].style.setProperty('--p', String(v)); });
+    this._set('skt', s.skillText, (v) => { this.el['skill-cd-text'].textContent = v; });
+
+    this._set('sk2n', s.skill2Name, (v) => { this.el['skill2-name'].textContent = v; });
+    this._set('sk2p', Math.round((s.skill2Frac || 0) * 100), (v) => { this.el['skill2-ring'].style.setProperty('--p', String(v)); });
+    this._set('sk2t', s.skill2Text || '', (v) => { this.el['skill2-cd-text'].textContent = v; });
+
+    this._set('h1', s.repair, (v) => {
+      this.el['hot-1-count'].textContent = 'x' + v;
+      this.el['hot-1'].classList.toggle('zero', v <= 0);
+    });
+    this._set('h2', s.energy, (v) => {
+      this.el['hot-2-count'].textContent = 'x' + v;
+      this.el['hot-2'].classList.toggle('zero', v <= 0);
+    });
+
+    this._set('buffs', s.buffText, (v) => {
+      this.el.buffs.innerHTML = v ? `<div class="buff">${escapeHtml(v)}</div>` : '';
+    });
+    this._set('dev', s.device || 'kbm', (dev) => {
+      this.inputDevice = dev;
+      const qKey = this.el['skill-ring'].querySelector('.key');
+      const fKey = this.el['skill2-ring'].querySelector('.key');
+      const h1Key = this.el['hot-1'].querySelector('.key');
+      const h2Key = this.el['hot-2'].querySelector('.key');
+      const dlgHint = this.el['dialog-bubble'].querySelector('.hint');
+      if (qKey) qKey.textContent = dev === 'ps' ? 'L1' : dev === 'xbox' ? 'LB' : 'Q';
+      if (fKey) fKey.textContent = dev === 'ps' ? 'R1' : dev === 'xbox' ? 'RB' : 'F';
+      if (h1Key) h1Key.textContent = dev === 'kbm' ? '1' : '\u25C0';
+      if (h2Key) h2Key.textContent = dev === 'kbm' ? '2' : '\u25B6';
+      if (dlgHint) dlgHint.textContent = dev === 'ps' ? '[\u25B3] lanjut' : dev === 'xbox' ? '[Y] lanjut' : '[E] lanjut';
+    });
+    this._set('cross', s.crosshair, (v) => { this.el.crosshair.classList.toggle('hidden', !v); });
+    if (s.crosshair) {
+      const ch = this.el.crosshair;
+      const cx = Math.round((s.crosshairX ?? 0.5) * window.innerWidth);
+      const cy = Math.round((s.crosshairY ?? 0.5) * window.innerHeight);
+      this._set('chpos', `${cx},${cy}`, () => {
+        ch.style.setProperty('--cx', cx + 'px');
+        ch.style.setProperty('--cy', cy + 'px');
+      });
+      this._set('chcol', s.crosshairColor || '#ffffff', (v) => { ch.style.setProperty('--cc', v); });
+      this._set('chlock', !!s.crosshairLocked, (v) => { ch.classList.toggle('locked-target', v); });
+      this._set('chbl', Math.round((s.crosshairBloom || 0) * 6), (v) => { ch.style.setProperty('--bloom', v + 'px'); });
+    }
+    this._set('lock', s.lockHint, (v) => { this.el['lock-hint'].classList.toggle('hidden', !v); });
+    if (s.lockHintText) this._set('locktxt', s.lockHintText, (v) => { this.el['lock-hint'].textContent = v; });
+    this._set('lives', s.livesText, (v) => {
+      this.el['hud-lives'].textContent = v;
+      this.el['hud-lives'].classList.toggle('hidden', !v);
+    });
+    this._set('ammo', s.ammoText, (v) => {
+      this.el.ammo.textContent = v;
+      this.el.ammo.classList.toggle('hidden', !v);
+    });
+  }
+
+  // ---------- Boss Bar & Overlays ----------
+  showBossBar(name) {
+    this.boss = 1;
+    this.bossLag = 1;
+    this.el['boss-name'].textContent = name;
+    this.el['boss-fill'].style.width = '100%';
+    this.el['boss-lag'].style.width = '100%';
+    this.show('bossbar');
+  }
+  updateBossBar(dt, frac) {
+    const f = Math.max(0, Math.min(1, frac));
+    this.boss += (f - this.boss) * Math.min(1, dt * 12);
+    if (f > this.bossLag) this.bossLag = f;
+    else this.bossLag += (f - this.bossLag) * Math.min(1, dt * 2.5);
+    this.el['boss-fill'].style.width = (this.boss * 100).toFixed(1) + '%';
+    this.el['boss-lag'].style.width = (this.bossLag * 100).toFixed(1) + '%';
+  }
+  hideBossBar() { this.hide('bossbar'); }
+
+  flashRed() {
+    const el = this.el['red-flash'];
+    el.style.opacity = '1';
+    setTimeout(() => { el.style.opacity = '0'; }, 120);
+  }
+  showNyam(on) {
+    this.el['nyam-overlay'].classList.toggle('hidden', !on);
+  }
+
+  // ---------- Inventori & Perlengkapan ----------
+  renderInventory(data, { onEquip, onUnequip, onSell }) {
+    const st = computeStats(data);
+    this.el['inv-stats'].innerHTML =
+      `<span>HP Maks: <b>${st.maxHp}</b></span>` +
+      `<span>Damage: <b>${Math.round(st.dmgMul * 100)}%</b></span>` +
+      `<span>Kecepatan Serang: <b>${Math.round(st.atkSpeed * 100)}%</b></span>` +
+      `<span>Crit: <b>${Math.round(st.crit * 100)}%</b></span>` +
+      `<span>Gerak: <b>${st.moveSpeed.toFixed(1)} m/s</b></span>`;
+
+    const eqBox = this.el['inv-equipped'];
+    eqBox.innerHTML = '';
+    for (const slot of EQUIP_SLOTS) {
+      const it = data.equipped[slot];
+      const card = document.createElement('div');
+      if (!it) {
+        card.className = 'item-card empty';
+        card.textContent = `${EQUIP_NAMES[slot]} (Kosong)`;
+      } else {
+        const rar = RARITIES[it.rarity] || RARITIES.common;
+        card.className = 'item-card';
+        card.style.setProperty('--r', rar.css);
+        const statLines = Object.keys(it.stats).map((k) => formatStatLine(k, itemStat(it, k))).join('<br>');
+        card.innerHTML =
+          `<div class="ic-slot">${EQUIP_NAMES[slot]} &bull; ${rar.name}</div>` +
+          `<div class="ic-name">${escapeHtml(it.name)} ${it.level ? '+' + it.level : ''}</div>` +
+          `<div class="ic-stats">${statLines}</div>` +
+          `<div class="ic-actions"><button class="ic-btn">Lepas</button></div>`;
+        card.querySelector('button').addEventListener('click', () => onUnequip(slot));
+      }
+      eqBox.appendChild(card);
+    }
+
+    this.el['inv-count'].textContent = String(data.inventory.length);
+    const bag = this.el['inv-bag'];
+    bag.innerHTML = '';
+    if (data.inventory.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'item-card empty';
+      empty.textContent = 'Tas masih kosong. Kalahkan musuh atau buka peti di dungeon!';
+      bag.appendChild(empty);
+      return;
+    }
+    data.inventory.forEach((it, idx) => {
+      const rar = RARITIES[it.rarity] || RARITIES.common;
+      const card = document.createElement('div');
+      card.className = 'item-card';
+      card.style.setProperty('--r', rar.css);
+      const statLines = Object.keys(it.stats).map((k) => formatStatLine(k, itemStat(it, k))).join('<br>');
+      const sv = sellValue(it);
+      card.innerHTML =
+        `<div class="ic-slot">${EQUIP_NAMES[it.slot]} &bull; ${rar.name}</div>` +
+        `<div class="ic-name">${escapeHtml(it.name)} ${it.level ? '+' + it.level : ''}</div>` +
+        `<div class="ic-stats">${statLines}</div>` +
+        `<div class="ic-actions">` +
+          `<button class="ic-btn eq">Pasang</button>` +
+          `<button class="ic-btn sell">Jual +${sv}</button>` +
+        `</div>`;
+      card.querySelector('.eq').addEventListener('click', () => onEquip(idx));
+      card.querySelector('.sell').addEventListener('click', () => onSell(idx));
+      bag.appendChild(card);
+    });
+  }
+
+  // ---------- Armory & Upgrade ----------
+  renderArmory(data, selectedRef, onSelect, onUpgrade) {
+    this.el['armory-scrap'].textContent = formatNum(data.scrap);
+    this.el['armory-cuda'].textContent = formatNum(data.cuda);
+
+    const all = [];
+    for (const slot of EQUIP_SLOTS) {
+      if (data.equipped[slot]) all.push({ ref: 'eq:' + slot, item: data.equipped[slot], tag: 'Terpasang' });
+    }
+    data.inventory.forEach((it, idx) => all.push({ ref: 'bag:' + idx, item: it, tag: 'Tas' }));
+
+    const list = this.el['armory-list'];
+    list.innerHTML = '';
+    if (all.length === 0) {
+      list.innerHTML = '<div class="item-card empty">Belum ada perlengkapan untuk di-upgrade.</div>';
+      this.el['armory-detail'].innerHTML = 'Kumpulkan perlengkapan dari dungeon terlebih dahulu.';
+      return;
+    }
+
+    let sel = all.find((x) => x.ref === selectedRef) || all[0];
+    all.forEach((entry) => {
+      const rar = RARITIES[entry.item.rarity] || RARITIES.common;
+      const btn = document.createElement('button');
+      btn.className = 'armory-row' + (entry.ref === sel.ref ? ' active' : '');
+      btn.style.setProperty('--r', rar.css);
+      btn.textContent = `[${entry.tag}] ${entry.item.name} +${entry.item.level || 0} (${rar.name})`;
+      btn.addEventListener('click', () => onSelect(entry.ref));
+      list.appendChild(btn);
+    });
+
+    const it = sel.item;
+    const rar = RARITIES[it.rarity] || RARITIES.common;
+    const lvl = it.level || 0;
+    const detail = this.el['armory-detail'];
+    if (lvl >= MAX_UPGRADE) {
+      const lines = Object.keys(it.stats).map((k) => formatStatLine(k, itemStat(it, k))).join('<br>');
+      detail.innerHTML =
+        `<h3 style="margin:0 0 6px;color:${rar.css}">${escapeHtml(it.name)} +${lvl} (MAKS)</h3>` +
+        `<div class="upg-compare">${lines}</div>` +
+        `<p>Item ini sudah mencapai level upgrade maksimal (+10).</p>`;
+      return;
+    }
+
+    const cost = upgradeCost(it);
+    const nextMock = { ...it, level: lvl + 1 };
+    const cmp = Object.keys(it.stats).map((k) => {
+      const before = formatStatLine(k, itemStat(it, k));
+      const after = formatStatLine(k, itemStat(nextMock, k));
+      return `${before} <span class="upg-arrow">&rarr; ${after}</span>`;
+    }).join('<br>');
+    const canAfford = data.scrap >= cost.scrap && data.cuda >= cost.cuda;
+
+    detail.innerHTML =
+      `<h3 style="margin:0 0 6px;color:${rar.css}">${escapeHtml(it.name)} +${lvl} &rarr; +${lvl + 1}</h3>` +
+      `<div>Slot: <b>${EQUIP_NAMES[it.slot]}</b> &bull; Rarity: <b>${rar.name}</b> &bull; Sukses: <b>100%</b></div>` +
+      `<div class="upg-compare">${cmp}</div>` +
+      `<div style="margin-bottom:12px">Biaya: <b>${formatNum(cost.scrap)} Scrap</b> &amp; <b>${formatNum(cost.cuda)} CUDA</b></div>` +
+      `<button id="btn-do-upgrade" class="btn primary" ${canAfford ? '' : 'disabled'}>Upgrade ke +${lvl + 1}</button>`;
+    const upgBtn = detail.querySelector('#btn-do-upgrade');
+    if (upgBtn) upgBtn.addEventListener('click', () => onUpgrade(sel));
+  }
+
+  // ---------- CPU Choice (Stage 3) ----------
+  showCpuChoice(gen, onPick) {
+    const g = GENS[gen] || GENS[1];
+    this.el['cpu-intel-name'].textContent = g.cpu.intel;
+    this.el['cpu-amd-name'].textContent = g.cpu.amd;
+    this.show('cpu-modal');
+    const bi = this.el['btn-cpu-intel'];
+    const ba = this.el['btn-cpu-amd'];
+    const cleanup = () => {
+      this.hide('cpu-modal');
+      bi.removeEventListener('click', pickI);
+      ba.removeEventListener('click', pickA);
+    };
+    const pickI = () => { cleanup(); onPick('intel'); };
+    const pickA = () => { cleanup(); onPick('amd'); };
+    bi.addEventListener('click', pickI);
+    ba.addEventListener('click', pickA);
+  }
+
+  showStageClear(info, onDone) {
+    this.el['clear-title'].textContent = `Stage ${info.stageId}: ${info.stageName} (Gen ${info.gen})`;
+    const secs = Math.floor(info.time);
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+    const ss = String(secs % 60).padStart(2, '0');
+    this.el['clear-stats'].innerHTML =
+      `Waktu: <b>${mm}:${ss}</b><br>` +
+      `Musuh dikalahkan: <b>${info.kills}</b><br>` +
+      `Scrap didapat: <b>+${formatNum(info.scrap)}</b><br>` +
+      `Perlengkapan: <b>${info.items} item</b><br>` +
+      `Hadiah Komponen: <b>${escapeHtml(info.componentText)}</b>`;
+    this.show('clear-modal');
+    const btn = this.el['btn-clear-hub'];
+    const click = () => {
+      btn.removeEventListener('click', click);
+      this.hide('clear-modal');
+      onDone();
+    };
+    btn.addEventListener('click', click);
+  }
+
+  showGameOver(onDone) {
+    this.show('gameover-modal');
+    const btn = this.el['btn-gameover-hub'];
+    const click = () => {
+      btn.removeEventListener('click', click);
+      this.hide('gameover-modal');
+      onDone();
+    };
+    btn.addEventListener('click', click);
+  }
+
+  renderGenTerminal(data, onSelect, onUnlock) {
+    const cur = GENS[data.activeGen] || GENS[1];
+    this.el['gen-modal-active'].textContent = `Gen ${cur.gen} (${cur.tier})`;
+    this.el['gen-modal-cuda'].textContent = formatNum(data.cuda);
+    const grid = this.el['gen-grid'];
+    grid.innerHTML = '';
+
+    for (let g = 1; g <= MAX_GEN; g++) {
+      const cfg = GENS[g];
+      const unlocked = g <= data.genUnlocked;
+      const active = g === data.activeGen;
+      const nextLock = g === data.genUnlocked + 1;
+      const rig = data.rigs && data.rigs[g];
+      const rr = computeCudaRate(rig);
+
+      const card = document.createElement('div');
+      card.className = 'gen-card' + (active ? ' active' : !unlocked ? ' locked' : '');
+      card.innerHTML =
+        `<div class="gen-card-head"><span>GEN ${g} &bull; ${escapeHtml(cfg.tier)}</span><span class="gen-badge">${active ? 'AKTIF' : unlocked ? 'TERBUKA' : 'TERKUNCI'}</span></div>` +
+        `<div class="gen-specs">` +
+        `<b>RAM:</b> ${escapeHtml(cfg.ram)}<br>` +
+        `<b>Casing:</b> ${escapeHtml(cfg.casing)}<br>` +
+        `<b>CPU:</b> ${escapeHtml(cfg.cpu.intel)} / ${escapeHtml(cfg.cpu.amd)}<br>` +
+        `<b>GPU:</b> ${escapeHtml(cfg.gpu)}` +
+        `</div>` +
+        `<div class="gen-meta">PC #${g}: ${rr.count}/4 terpasang &bull; +${cfg.cuda} CUDA/s</div>`;
+
+      const btn = document.createElement('button');
+      btn.className = 'btn small-btn' + (active ? '' : unlocked ? ' primary' : '');
+      if (active) {
+        btn.textContent = 'Sedang Aktif';
+        btn.disabled = true;
+      } else if (unlocked) {
+        btn.textContent = `Pilih Gen ${g}`;
+        btn.addEventListener('click', () => onSelect(g));
+      } else if (nextLock) {
+        const canBuy = data.cuda >= cfg.unlockCost;
+        btn.textContent = `Buka (${formatNum(cfg.unlockCost)} CUDA)`;
+        btn.disabled = !canBuy;
+        if (canBuy) {
+          btn.className = 'btn small-btn primary';
+          btn.addEventListener('click', () => onUnlock(g));
+        }
+      } else {
+        btn.textContent = `Buka Gen ${g - 1} dulu`;
+        btn.disabled = true;
+      }
+      card.appendChild(btn);
+      grid.appendChild(card);
+    }
+  }
+
+  renderSkinCatalog(data, activeCat, onCategory, onEquip, onUnlock) {
+    const crystals = data.crystals || 0;
+    const unlocked = new Set(data.unlockedSkins || [DEFAULT_SKIN]);
+    const activeSkin = data.activeSkin || DEFAULT_SKIN;
+    this.el['skin-modal-crystals'].textContent = formatNum(crystals);
+
+    const tabs = this.el['skin-tabs'];
+    tabs.innerHTML = '';
+    for (const cat of SKIN_CATEGORIES) {
+      const b = document.createElement('button');
+      b.className = 'skin-tab' + (activeCat === cat.id ? ' active' : '');
+      b.textContent = cat.name;
+      b.addEventListener('click', () => onCategory(cat.id));
+      tabs.appendChild(b);
+    }
+
+    const grid = this.el['skin-grid'];
+    grid.innerHTML = '';
+    for (const id of SKIN_ORDER) {
+      const sk = SKINS[id];
+      if (!sk) continue;
+      if (activeCat !== 'all' && sk.category !== activeCat) continue;
+      const isOwned = unlocked.has(id) || sk.cost === 0;
+      const isEquipped = activeSkin === id;
+
+      const card = document.createElement('div');
+      card.className = 'skin-card' + (isEquipped ? ' equipped' : isOwned ? ' unlocked' : ' locked');
+      card.style.setProperty('--sk', sk.accent);
+
+      const dots = (sk.swatch || [sk.accent])
+        .map((c) => `<span class="skin-dot" style="background:${c}"></span>`)
+        .join('');
+
+      card.innerHTML =
+        `<div class="skin-preview">` +
+          `<div class="skin-swatches">${dots}</div>` +
+          `<span class="skin-tag">${escapeHtml(sk.tag)}</span>` +
+        `</div>` +
+        `<div class="skin-name">${escapeHtml(sk.name)}</div>` +
+        `<div class="skin-desc">${escapeHtml(sk.desc)}</div>`;
+
+      const btn = document.createElement('button');
+      if (isEquipped) {
+        btn.className = 'skin-btn active';
+        btn.textContent = '\u2713 Sedang Dipakai';
+        btn.disabled = true;
+      } else if (isOwned) {
+        btn.className = 'skin-btn equip';
+        btn.textContent = 'Pakai Skin Ini';
+        btn.addEventListener('click', () => onEquip(id));
+      } else {
+        const canBuy = crystals >= sk.cost;
+        btn.className = 'skin-btn buy';
+        btn.textContent = canBuy
+          ? `Tukar ${sk.cost} \uD83D\uDC8E Kristal Skin`
+          : `Butuh ${sk.cost} \uD83D\uDC8E Kristal (Mainkan Raid!)`;
+        btn.disabled = !canBuy;
+        if (canBuy) btn.addEventListener('click', () => onUnlock(id));
+      }
+      card.appendChild(btn);
+      grid.appendChild(card);
+    }
+  }
+
+  showEnding(data, onContinue) {
+    const mins = Math.max(1, Math.round((data.stats.playTime || 0) / 60));
+    this.el['ending-stats'].innerHTML =
+      `Total Musuh Dikalahkan: <b>${formatNum(data.stats.kills)}</b><br>` +
+      `Boss Dikalahkan: <b>${formatNum(data.stats.bossKills)}</b><br>` +
+      `Komponen Ditemukan: <b>${formatNum(data.stats.componentsFound)}</b><br>` +
+      `Waktu Bermain: <b>${mins} menit</b>`;
+    this.show('ending-modal');
+    const btn = this.el['btn-ending-continue'];
+    const click = () => {
+      btn.removeEventListener('click', click);
+      this.hide('ending-modal');
+      onContinue();
+    };
+    btn.addEventListener('click', click);
+  }
+}

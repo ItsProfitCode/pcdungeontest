@@ -71,7 +71,7 @@
   <div id="loading" class="screen">
     <div class="logo">STEAL A PC <span>3D</span></div>
     <div class="loadbar"><div id="load-fill"></div></div>
-    <div id="load-tip" class="tip">Memuat Green Lab...</div>
+    <div id="load-tip" class="tip">Memuat Binusian Lab...</div>
   </div>
 
   <!-- MENU UTAMA -->
@@ -83,8 +83,40 @@
       <button id="btn-continue" class="btn">Lanjutkan</button>
       <button id="btn-fullscreen" class="btn">Layar Penuh (F11)</button>
       <button id="btn-controls" class="btn">Kontrol</button>
-      <button id="btn-reset" class="btn danger">Reset Save</button>
+      <button id="btn-reset" class="btn danger">Hapus Semua Save</button>
       <div class="version">v2.0 &bull; Three.js r160</div>
+    </div>
+  </div>
+
+  <!-- BUAT SAVE BARU (ISI NAMA SAVE) -->
+  <div id="newsave-modal" class="screen hidden">
+    <div class="panel">
+      <h2>Buat Save Baru</h2>
+      <p class="save-sub">Masukkan nama save untuk petualangan barumu:</p>
+      <div class="save-field">
+        <label for="newsave-name">Nama Save</label>
+        <input type="text" id="newsave-name" maxlength="24" placeholder="Contoh: Builder Pro / Brandon" autocomplete="off">
+        <div id="newsave-err" class="save-err hidden">Isi nama save terlebih dahulu!</div>
+      </div>
+      <div class="save-slot-label">Pilih Slot Penyimpanan (3 Slot):</div>
+      <div id="newsave-slots" class="newsave-slots"></div>
+      <div id="newsave-warn" class="save-warn hidden">Perhatian: Slot ini sudah terisi dan akan ditimpa jika kamu melanjutkan.</div>
+      <div class="row" style="margin-top:14px">
+        <button id="btn-newsave-go" class="btn primary">Mulai Bermain</button>
+        <button id="btn-newsave-cancel" class="btn">Kembali</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PILIH LOAD SAVE (3 LOAD TERAKHIR) -->
+  <div id="load-modal" class="screen hidden">
+    <div class="panel wide">
+      <div class="panel-head">
+        <h2>Lanjutkan &mdash; 3 Load Terakhir</h2>
+        <button id="btn-load-close" class="btn small-btn">Kembali</button>
+      </div>
+      <p class="save-sub" style="margin-top:0">Pilih salah satu dari 3 save terakhir untuk melanjutkan progresmu:</p>
+      <div id="load-list" class="load-list"></div>
     </div>
   </div>
 
@@ -204,6 +236,7 @@
   <div id="pause" class="screen hidden">
     <div class="panel">
       <h2>Pause</h2>
+      <div id="pause-save-name" class="pause-save-tag"></div>
       <div class="setting">
         <label for="set-sens">Sensitivitas Mouse</label>
         <input type="range" id="set-sens" min="0.2" max="3" step="0.05" value="1">
@@ -327,7 +360,7 @@
       <h2>STAGE CLEAR!</h2>
       <div id="clear-title" class="clear-sub"></div>
       <div id="clear-stats" class="summary-box"></div>
-      <button id="btn-clear-hub" class="btn primary">Kembali ke Green Lab</button>
+      <button id="btn-clear-hub" class="btn primary">Kembali ke Binusian Lab</button>
     </div>
   </div>
 
@@ -335,9 +368,9 @@
   <div id="gameover-modal" class="screen hidden">
     <div class="panel small error-panel">
       <h2>GAME OVER</h2>
-      <p>Nyawamu habis! Kamu dikembalikan ke Green Lab.</p>
+      <p>Nyawamu habis! Kamu dikembalikan ke Binusian Lab.</p>
       <p>Loot biasa dari run ini hilang, tetapi <b>komponen PC yang sudah didapat tidak pernah hilang</b>.</p>
-      <button id="btn-gameover-hub" class="btn primary">Kembali ke Green Lab</button>
+      <button id="btn-gameover-hub" class="btn primary">Kembali ke Binusian Lab</button>
     </div>
   </div>
 

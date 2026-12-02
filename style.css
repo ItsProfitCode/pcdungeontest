@@ -1142,6 +1142,211 @@ kbd {
 .skin-btn.buy:disabled { background: #cbd5e1; color: #64748b; border-color: #94a3b8; cursor: not-allowed; }
 .skin-btn.active { background: #14532d; color: #bbf7d0; border-color: #14532d; cursor: default; }
 
+/* ---------- MULTI-SLOT SAVE & 3 LOAD TERAKHIR ---------- */
+.save-sub {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-2);
+  margin: 4px 0 12px;
+}
+.save-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.save-field label {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--green-dark);
+}
+.save-field input[type=text] {
+  font-family: var(--font);
+  font-size: 16px;
+  font-weight: 800;
+  padding: 11px 14px;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--ink);
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.save-field input[type=text]:focus {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(118, 185, 0, 0.28);
+}
+.save-err {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #dc2626;
+}
+.save-slot-label {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  margin-bottom: 7px;
+}
+.newsave-slots {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.ns-slot {
+  font-family: var(--font);
+  text-align: left;
+  padding: 9px 10px;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: #f8faf6;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: transform 0.1s, background 0.12s;
+}
+.ns-slot:hover { transform: translateY(-1px); background: #eef8e2; }
+.ns-slot.selected {
+  border-color: var(--green);
+  background: #e9f9d6;
+  box-shadow: 0 0 0 2px rgba(118, 185, 0, 0.35);
+}
+.ns-slot-top {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.7px;
+  color: var(--green-dark);
+}
+.ns-slot-name {
+  font-size: 13px;
+  font-weight: 900;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ns-slot-meta {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+}
+.save-warn {
+  margin-top: 9px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #fef3c7;
+  border: 2px solid #f59e0b;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.load-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 58vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.load-card {
+  border: 3px solid var(--ink);
+  border-radius: 13px;
+  padding: 13px 15px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.14);
+}
+.load-card.latest {
+  border-color: var(--green);
+  background: #f2fce6;
+}
+.load-card.empty {
+  border-style: dashed;
+  border-color: #cbd5c0;
+  background: #f8faf7;
+  box-shadow: none;
+  justify-content: center;
+  color: #7a8a74;
+  font-weight: 800;
+  font-size: 13.5px;
+  min-height: 76px;
+}
+.load-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.load-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.load-name {
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--ink);
+}
+.load-pill {
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+}
+.load-pill.latest {
+  background: var(--green);
+  color: #ffffff;
+}
+.load-meta {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.load-role-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.load-time {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+}
+.load-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.pause-save-tag {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--green-dark);
+  margin: -6px 0 12px;
+}
+
 @media (max-width: 760px) {
   .armory-layout, .cpu-grid { grid-template-columns: 1fr; }
+  .newsave-slots { grid-template-columns: 1fr; }
+  .load-card { flex-direction: column; align-items: stretch; }
+  .load-actions { justify-content: stretch; }
+  .load-actions .btn { flex: 1; }
 }

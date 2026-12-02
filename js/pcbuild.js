@@ -1,4 +1,4 @@
-// pcbuild.js — PC Build Station 3D di Green Lab: meja rakit dengan 4 slot (RAM, Casing, CPU, GPU).
+// pcbuild.js — PC Build Station 3D di Binusian Lab: meja rakit dengan 4 slot (RAM, Casing, CPU, GPU).
 import * as THREE from 'three';
 import { SLOTS, SLOT_NAMES, GENS, componentName, computeCudaRate } from './items.js';
 import { makeLabelSprite, setLabelSprite } from './world.js';

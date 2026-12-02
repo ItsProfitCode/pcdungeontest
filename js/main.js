@@ -22,7 +22,7 @@ const INTRO_LINES = [
   { title: true, html: 'STEAL A PC <span>3D</span>' },
   { text: 'Jensen Huang telah menyegel seluruh komponen PC impian di dalam 4 dungeon Silicon Realm.' },
   { text: 'RAM, Casing, Prosesor, dan GPU terkuat dijaga ketat oleh pasukan mesin dan boss berbahaya.' },
-  { text: 'Sebagai seorang Builder di Green Lab, tugasmu adalah merebut kembali setiap komponen.' },
+  { text: 'Sebagai seorang Builder di Binusian Lab, tugasmu adalah merebut kembali setiap komponen.' },
   { text: 'Pilih role-mu, masuki portal, dan rakit PC legendaris!' }
 ];
 
@@ -145,7 +145,7 @@ class Game {
       }
     };
 
-    this.ui.setLoading(1.0, 'Green Lab siap!');
+    this.ui.setLoading(1.0, 'Binusian Lab siap!');
     setTimeout(() => {
       this.ui.hide('loading');
       this.state = 'menu';
@@ -308,34 +308,123 @@ class Game {
     });
 
     const el = this.ui.el;
-    el['btn-start'].addEventListener('click', async () => {
-      this.audio.init();
-      this.audio.click();
-      if (SaveSystem.exists()) {
-        const ok = await this.ui.confirm('Mulai Baru?', 'Save yang ada akan ditimpa dengan permainan baru. Lanjutkan?');
+    this.selectedNewSlot = 0;
+
+    const openNewSaveModal = () => {
+      const slots = SaveSystem.listSlots();
+      this.selectedNewSlot = SaveSystem.pickDefaultNewSlot();
+      el['newsave-name'].value = '';
+      el['newsave-err'].classList.add('hidden');
+      const renderSlots = () => {
+        this.ui.renderNewSaveSlots(slots, this.selectedNewSlot, (idx) => {
+          this.audio.click();
+          this.selectedNewSlot = idx;
+          renderSlots();
+        });
+      };
+      renderSlots();
+      this.ui.hide('menu');
+      this.ui.show('newsave-modal');
+      setTimeout(() => el['newsave-name'].focus(), 40);
+    };
+
+    const submitNewSave = async () => {
+      const rawName = (el['newsave-name'].value || '').trim().slice(0, 24);
+      if (!rawName) {
+        this.audio.error();
+        el['newsave-err'].classList.remove('hidden');
+        el['newsave-name'].focus();
+        return;
+      }
+      el['newsave-err'].classList.add('hidden');
+      const existing = SaveSystem.loadSlot(this.selectedNewSlot);
+      if (existing) {
+        const ok = await this.ui.confirm(
+          'Timpa Slot Save?',
+          `Slot ${this.selectedNewSlot + 1} ("${existing.saveName}") akan diganti dengan save baru "${rawName}". Lanjutkan?`
+        );
         if (!ok) return;
       }
+      this.audio.click();
       const prevSettings = this.data.settings;
-      this.data = defaultSave();
+      this.data = defaultSave(rawName, this.selectedNewSlot);
       this.data.settings = prevSettings;
       SaveSystem.save(this.data);
       this._syncPlayerWithSave();
       this.hub.refresh(this.data);
-      this.ui.hide('menu');
+      this.ui.hide('newsave-modal');
       this._startIntro();
+    };
+
+    const openLoadModal = () => {
+      const entries = SaveSystem.getRecentSlots();
+      this.ui.renderLoadSlots(
+        entries,
+        (slotIdx) => {
+          this.audio.click();
+          const loaded = SaveSystem.loadSlot(slotIdx);
+          if (!loaded) return;
+          this.data = loaded;
+          this._applySettings(this.data.settings);
+          this._syncPlayerWithSave();
+          this.hub.refresh(this.data);
+          this.ui.hide('load-modal');
+          this._enterPlay(true);
+        },
+        async (slotIdx, name) => {
+          this.audio.click();
+          const ok = await this.ui.confirm('Hapus Save?', `Save "${name}" di Slot ${slotIdx + 1} akan dihapus permanen.`);
+          if (!ok) return;
+          SaveSystem.deleteSlot(slotIdx);
+          this.ui.toast(`Save "${name}" berhasil dihapus.`);
+          if (!SaveSystem.exists()) {
+            this.ui.hide('load-modal');
+            this.ui.showMenu(false);
+          } else {
+            openLoadModal();
+          }
+        }
+      );
+      this.ui.hide('menu');
+      this.ui.show('load-modal');
+    };
+
+    el['btn-start'].addEventListener('click', () => {
+      this.audio.init();
+      this.audio.click();
+      openNewSaveModal();
+    });
+
+    el['btn-newsave-go'].addEventListener('click', () => submitNewSave());
+    el['newsave-name'].addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitNewSave();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        el['btn-newsave-cancel'].click();
+      }
+    });
+    el['newsave-name'].addEventListener('input', () => {
+      el['newsave-err'].classList.add('hidden');
+    });
+    el['btn-newsave-cancel'].addEventListener('click', () => {
+      this.audio.click();
+      this.ui.hide('newsave-modal');
+      this.ui.showMenu(SaveSystem.exists());
     });
 
     el['btn-continue'].addEventListener('click', () => {
       this.audio.init();
       this.audio.click();
-      const loaded = SaveSystem.load();
-      if (!loaded) return;
-      this.data = loaded;
-      this._applySettings(this.data.settings);
-      this._syncPlayerWithSave();
-      this.hub.refresh(this.data);
-      this.ui.hide('menu');
-      this._enterPlay(true);
+      if (!SaveSystem.exists()) return;
+      openLoadModal();
+    });
+
+    el['btn-load-close'].addEventListener('click', () => {
+      this.audio.click();
+      this.ui.hide('load-modal');
+      this.ui.showMenu(SaveSystem.exists());
     });
 
     el['btn-fullscreen'].addEventListener('click', () => {
@@ -355,13 +444,13 @@ class Game {
       this.audio.click();
       this.ui.hide('controls-panel');
       if (this.ui.controlsReturn === 'menu') this.ui.showMenu(SaveSystem.exists());
-      else if (this.ui.controlsReturn === 'pause') this.ui.showPause(this.data.settings);
+      else if (this.ui.controlsReturn === 'pause') this.ui.showPause(this.data.settings, `Save: ${this.data.saveName || 'Save 1'} (Slot ${(this.data.slotIndex || 0) + 1})`);
     });
 
     el['btn-reset'].addEventListener('click', async () => {
       this.audio.init();
       this.audio.click();
-      const ok = await this.ui.confirm('Reset Save?', 'Semua progres, komponen PC, dan inventori akan dihapus permanen.');
+      const ok = await this.ui.confirm('Hapus Semua Save?', 'Semua 3 slot save, komponen PC, skin, dan inventori akan dihapus permanen.');
       if (!ok) return;
       SaveSystem.reset();
       this.data = defaultSave();
@@ -369,7 +458,7 @@ class Game {
       this._syncPlayerWithSave();
       this.hub.refresh(this.data);
       this.ui.showMenu(false);
-      this.ui.toast('Data save berhasil direset.');
+      this.ui.toast('Semua slot save berhasil dihapus.');
     });
 
     el['intro'].addEventListener('click', () => {
@@ -469,7 +558,8 @@ class Game {
         });
       }
     }
-    this.ui.toast('Selamat datang di Green Lab! Tekan E untuk berinteraksi.');
+    const sn = this.data.saveName || `Save ${(this.data.slotIndex || 0) + 1}`;
+    this.ui.toast(`Selamat datang, ${sn}! Tekan E untuk berinteraksi.`);
   }
 
   pauseGame() {
@@ -478,7 +568,7 @@ class Game {
     this.canvas.classList.remove('free-aim-cursor');
     this.input.releaseAll();
     this._exitPointerLock();
-    this.ui.showPause(this.data.settings);
+    this.ui.showPause(this.data.settings, `Save Aktif: ${this.data.saveName || 'Save 1'} (Slot ${(this.data.slotIndex || 0) + 1})`);
   }
 
   resumeGame() {
@@ -1579,8 +1669,12 @@ class Game {
 
     if (this.state === 'menu') {
       this.hub.update(dt, this);
-      // Tombol A / Cross atau Start / Options pada controller bisa langsung masuk bermain dari menu
-      if (this.input.activeDevice !== 'kbm' && (this.input.wasPressed('Space') || this.input.wasPressed('Escape'))) {
+      if (this.ui.isVisible('load-modal') && (this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB'))) {
+        this.ui.el['btn-load-close'].click();
+      } else if (this.ui.isVisible('newsave-modal') && this.input.wasPressed('GamepadB')) {
+        this.ui.el['btn-newsave-cancel'].click();
+      } else if (this.ui.isVisible('menu') && this.input.activeDevice !== 'kbm' && (this.input.wasPressed('Space') || this.input.wasPressed('Escape'))) {
+        // Tombol A / Cross atau Start / Options pada controller bisa langsung masuk dari menu utama
         const targetBtn = SaveSystem.exists() ? this.ui.el['btn-continue'] : this.ui.el['btn-start'];
         if (targetBtn && !targetBtn.classList.contains('hidden')) targetBtn.click();
       }

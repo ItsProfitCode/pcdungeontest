@@ -1,6 +1,6 @@
 // ui.js — semua UI DOM: loading, menu, HUD, prompt, pop-up, toast, dialog bubble, pause, inventori, armory, stage clear, ending, fade.
 import {
-  EQUIP_SLOTS, EQUIP_NAMES, RARITIES, GENS, MAX_GEN, MAX_UPGRADE,
+  ROLES, EQUIP_SLOTS, EQUIP_NAMES, RARITIES, GENS, MAX_GEN, MAX_UPGRADE,
   SKINS, SKIN_CATEGORIES, SKIN_ORDER, DEFAULT_SKIN,
   itemStat, computeStats, computeCudaRate, upgradeCost, sellValue, formatStatLine, formatNum
 } from './items.js';
@@ -17,20 +17,22 @@ export const TIPS = [
   'Tips: Gunakan skill Q di saat genting. Tiap role punya skill berbeda.',
   'Tips: Farming offline tetap berjalan maksimal 30 menit dengan efisiensi 50%.',
   'Tips: Scroll mouse untuk zoom. Zoom mentok ke dalam = mode orang pertama.',
-  'Tips: Role bisa diganti kapan saja di pedestal Green Lab.',
+  'Tips: Role bisa diganti kapan saja di pedestal Binusian Lab.',
   'Lore: Silicon Realm dulunya surga para Builder sebelum disegel Jensen Huang.',
-  'Lore: Teknisi Bot adalah satu-satunya mesin di Green Lab yang lolos dari segel Jensen.'
+  'Lore: Teknisi Bot adalah satu-satunya mesin di Binusian Lab yang lolos dari segel Jensen.'
 ];
 
 const IDS = [
   'webgl-error', 'fatal-error', 'fatal-text', 'loading', 'load-fill', 'load-tip', 'menu', 'btn-start', 'btn-continue',
+  'newsave-modal', 'newsave-name', 'newsave-err', 'newsave-slots', 'newsave-warn', 'btn-newsave-go', 'btn-newsave-cancel',
+  'load-modal', 'load-list', 'btn-load-close',
   'btn-fullscreen', 'btn-controls', 'btn-reset', 'controls-panel', 'btn-controls-close', 'confirm', 'confirm-title', 'confirm-text',
   'confirm-yes', 'confirm-no', 'intro', 'intro-crawl', 'hud', 'hud-role-dot', 'hud-role', 'hp-lag', 'hp-fill',
   'hp-text', 'st-fill', 'hud-lives', 'cuda-val', 'cuda-rate', 'scrap-val', 'hud-crystal-box', 'crystal-val', 'gen-val', 'objective', 'obj-text',
   'bossbar', 'boss-name', 'boss-lag', 'boss-fill', 'skill-ring', 'skill-cd-text', 'skill-name',
   'skill2-ring', 'skill2-cd-text', 'skill2-name', 'hot-1', 'hot-2',
   'hot-3', 'hot-1-count', 'hot-2-count', 'hot-3-count', 'ammo', 'buffs', 'crosshair', 'lock-hint', 'damage-layer',
-  'prompt', 'dialog-bubble', 'dialog-who', 'dialog-text', 'popups', 'toasts', 'pause', 'set-sens', 'set-sens-val',
+  'prompt', 'dialog-bubble', 'dialog-who', 'dialog-text', 'popups', 'toasts', 'pause', 'pause-save-name', 'set-sens', 'set-sens-val',
   'set-vol', 'set-vol-val', 'set-quality', 'set-mute', 'pause-resume', 'pause-fullscreen', 'pause-controls', 'pause-menu', 'fade',
   'inv-modal', 'inv-close', 'inv-stats', 'inv-equipped', 'inv-count', 'inv-bag',
   'armory-modal', 'armory-close', 'armory-scrap', 'armory-cuda', 'armory-list', 'armory-detail',
@@ -97,6 +99,88 @@ export class UI {
   showMenu(hasSave) {
     this.el['btn-continue'].disabled = !hasSave;
     this.show('menu');
+  }
+
+  renderNewSaveSlots(slots, selectedIdx, onSelect) {
+    const box = this.el['newsave-slots'];
+    box.innerHTML = '';
+    slots.forEach((data, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ns-slot' + (idx === selectedIdx ? ' selected' : '');
+      if (data) {
+        const gen = data.activeGen || 1;
+        btn.innerHTML =
+          `<div class="ns-slot-top">SLOT ${idx + 1}</div>` +
+          `<div class="ns-slot-name">${escapeHtml(data.saveName || ('Save ' + (idx + 1)))}</div>` +
+          `<div class="ns-slot-meta">Gen ${gen} &bull; ${formatNum(data.cuda || 0)} CUDA</div>`;
+      } else {
+        btn.innerHTML =
+          `<div class="ns-slot-top">SLOT ${idx + 1}</div>` +
+          `<div class="ns-slot-name">Kosong</div>` +
+          `<div class="ns-slot-meta">Siap dipakai</div>`;
+      }
+      btn.addEventListener('click', () => onSelect(idx));
+      box.appendChild(btn);
+    });
+    const occupied = !!slots[selectedIdx];
+    this.el['newsave-warn'].classList.toggle('hidden', !occupied);
+  }
+
+  renderLoadSlots(entries, onLoad, onDelete) {
+    const list = this.el['load-list'];
+    list.innerHTML = '';
+    const formatDate = (ts) => {
+      if (!ts) return '-';
+      try {
+        return new Date(ts).toLocaleString('id-ID', {
+          day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+      } catch (e) {
+        return '-';
+      }
+    };
+
+    entries.forEach((entry, rank) => {
+      const { slotIndex, data } = entry;
+      const card = document.createElement('div');
+      if (!data) {
+        card.className = 'load-card empty';
+        card.textContent = `Slot ${slotIndex + 1} Kosong — Klik "Mulai" di menu awal untuk membuat save baru`;
+        list.appendChild(card);
+        return;
+      }
+
+      const role = ROLES[data.role] || ROLES.assassin;
+      const skin = SKINS[data.activeSkin] || SKINS[DEFAULT_SKIN];
+      const mins = Math.max(1, Math.round(((data.stats && data.stats.playTime) || 0) / 60));
+      const isLatest = rank === 0;
+      card.className = 'load-card' + (isLatest ? ' latest' : '');
+      card.innerHTML =
+        `<div class="load-info">` +
+          `<div class="load-head">` +
+            `<span class="load-name">${escapeHtml(data.saveName || ('Save ' + (slotIndex + 1)))}</span>` +
+            `<span class="load-pill">Slot ${slotIndex + 1}</span>` +
+            (isLatest ? `<span class="load-pill latest">TERAKHIR</span>` : '') +
+          `</div>` +
+          `<div class="load-meta">` +
+            `<span><span class="load-role-dot" style="background:${role.css}"></span>${escapeHtml(role.name)}</span>` +
+            `<span>Skin: <b>${escapeHtml(skin ? skin.name : 'Original')}</b></span>` +
+            `<span>Gen <b>${data.activeGen || 1}</b></span>` +
+            `<span>CUDA: <b>${formatNum(data.cuda || 0)}</b></span>` +
+            `<span>&#128142; <b>${formatNum(data.crystals || 0)}</b></span>` +
+            `<span>Main: <b>${mins} mnt</b></span>` +
+          `</div>` +
+          `<div class="load-time">Terakhir disimpan: ${escapeHtml(formatDate(data.lastSaved))}</div>` +
+        `</div>` +
+        `<div class="load-actions">` +
+          `<button class="btn primary small-btn load-play">Muat Save</button>` +
+          `<button class="btn danger small-btn load-del">Hapus</button>` +
+        `</div>`;
+      card.querySelector('.load-play').addEventListener('click', () => onLoad(slotIndex));
+      card.querySelector('.load-del').addEventListener('click', () => onDelete(slotIndex, data.saveName || ('Save ' + (slotIndex + 1))));
+      list.appendChild(card);
+    });
   }
 
   confirm(title, text) {
@@ -215,8 +299,11 @@ export class UI {
     this.show('controls-panel');
   }
 
-  showPause(settings) {
+  showPause(settings, saveLabel = '') {
     this.syncSettings(settings);
+    if (this.el['pause-save-name']) {
+      this.el['pause-save-name'].textContent = saveLabel;
+    }
     this.show('pause');
   }
   hidePause() { this.hide('pause'); }

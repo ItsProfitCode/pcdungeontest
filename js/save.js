@@ -2,7 +2,9 @@
 import { ROLE_ORDER, MAX_GEN, MAX_STAGE, INVENTORY_SIZE, SLOTS, SKINS, DEFAULT_SKIN } from './items.js';
 
 export const SAVE_KEY = 'stealapc3d_save_v2';
-export const SAVE_VERSION = 2;
+export const SLOTS_STORAGE_KEY = 'stealapc3d_saves_v3';
+export const MAX_SAVE_SLOTS = 3;
+export const SAVE_VERSION = 3;
 const OFFLINE_CAP_SECONDS = 30 * 60;
 const OFFLINE_EFFICIENCY = 0.5;
 
@@ -14,7 +16,7 @@ function emptyRig() {
   return { ram: null, casing: null, cpu: null, gpu: null };
 }
 
-export function defaultSave() {
+export function defaultSave(saveName = 'Save 1', slotIndex = 0) {
   const rigs = {};
   const cleared = {};
   for (let g = 1; g <= MAX_GEN; g++) {
@@ -23,6 +25,8 @@ export function defaultSave() {
   }
   return {
     version: SAVE_VERSION,
+    saveName: String(saveName || 'Save 1').trim().slice(0, 24) || 'Save 1',
+    slotIndex: Math.min(MAX_SAVE_SLOTS - 1, Math.max(0, Math.floor(Number(slotIndex) || 0))),
     role: 'assassin',
     cuda: 0,
     scrap: 0,
@@ -81,11 +85,14 @@ function validComponent(c, slot) {
   return out;
 }
 
-export function migrate(raw) {
-  const def = defaultSave();
+export function migrate(raw, fallbackSlot = 0) {
+  const def = defaultSave(`Save ${fallbackSlot + 1}`, fallbackSlot);
   const d = fill(raw, def);
-  // Versi lama (v1) memakai struktur sama; cukup dinormalisasi.
+  // Versi lama (v1/v2) memakai struktur sama; cukup dinormalisasi.
   d.version = SAVE_VERSION;
+  d.slotIndex = Math.min(MAX_SAVE_SLOTS - 1, Math.max(0, Math.floor(Number(d.slotIndex !== undefined ? d.slotIndex : fallbackSlot) || 0)));
+  const cleanedName = typeof d.saveName === 'string' ? d.saveName.trim().slice(0, 24) : '';
+  d.saveName = cleanedName || `Save ${d.slotIndex + 1}`;
   if (!ROLE_ORDER.includes(d.role)) d.role = 'assassin';
   d.cuda = Math.max(0, d.cuda);
   d.scrap = Math.max(0, Math.floor(d.scrap));
@@ -126,33 +133,121 @@ export function migrate(raw) {
   return d;
 }
 
+function readAllSlots() {
+  const out = new Array(MAX_SAVE_SLOTS).fill(null);
+  try {
+    const raw = localStorage.getItem(SLOTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (let i = 0; i < MAX_SAVE_SLOTS; i++) {
+          if (parsed[i] && typeof parsed[i] === 'object') {
+            out[i] = migrate(parsed[i], i);
+            out[i].slotIndex = i;
+          }
+        }
+        return out;
+      }
+    }
+    // Migrasi otomatis dari save tunggal lama (stealapc3d_save_v2) ke Slot 1!
+    const legacyRaw = localStorage.getItem(SAVE_KEY);
+    if (legacyRaw) {
+      const legacyParsed = JSON.parse(legacyRaw);
+      if (legacyParsed && typeof legacyParsed === 'object') {
+        const m = migrate(legacyParsed, 0);
+        m.slotIndex = 0;
+        if (!legacyParsed.saveName) m.saveName = 'Save Utama';
+        out[0] = m;
+        localStorage.setItem(SLOTS_STORAGE_KEY, JSON.stringify(out));
+      }
+    }
+  } catch (e) { /* storage tidak tersedia */ }
+  return out;
+}
+
+function writeAllSlots(slots) {
+  try {
+    localStorage.setItem(SLOTS_STORAGE_KEY, JSON.stringify(slots));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 export const SaveSystem = {
+  listSlots() {
+    return readAllSlots();
+  },
+  // Mengembalikan 3 slot diurutkan dari yang paling terakhir dimainkan (3 Load Terakhir)!
+  getRecentSlots() {
+    const slots = readAllSlots();
+    const entries = slots.map((data, slotIndex) => ({ slotIndex, data }));
+    entries.sort((a, b) => {
+      if (a.data && !b.data) return -1;
+      if (!a.data && b.data) return 1;
+      if (!a.data && !b.data) return a.slotIndex - b.slotIndex;
+      return (Number(b.data.lastSaved) || 0) - (Number(a.data.lastSaved) || 0);
+    });
+    return entries;
+  },
+  pickDefaultNewSlot() {
+    const slots = readAllSlots();
+    for (let i = 0; i < MAX_SAVE_SLOTS; i++) {
+      if (!slots[i]) return i;
+    }
+    // Jika semua 3 slot penuh, sarankan slot yang paling lama tidak dimainkan
+    let oldestIdx = 0;
+    let oldestTime = Infinity;
+    for (let i = 0; i < MAX_SAVE_SLOTS; i++) {
+      const t = Number(slots[i].lastSaved) || 0;
+      if (t < oldestTime) { oldestTime = t; oldestIdx = i; }
+    }
+    return oldestIdx;
+  },
   exists() {
-    try { return !!localStorage.getItem(SAVE_KEY); } catch (e) { return false; }
+    return readAllSlots().some((s) => !!s);
+  },
+  loadSlot(slotIndex) {
+    const slots = readAllSlots();
+    const idx = Math.min(MAX_SAVE_SLOTS - 1, Math.max(0, Math.floor(Number(slotIndex) || 0)));
+    return slots[idx] || null;
   },
   load() {
-    try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return null;
-      return migrate(parsed);
-    } catch (e) {
-      return null;
-    }
+    const recent = this.getRecentSlots();
+    return recent[0] && recent[0].data ? recent[0].data : null;
   },
   save(data) {
     try {
+      const slots = readAllSlots();
+      const idx = Math.min(MAX_SAVE_SLOTS - 1, Math.max(0, Math.floor(Number(data.slotIndex) || 0)));
+      data.slotIndex = idx;
       data.version = SAVE_VERSION;
       data.lastSaved = Date.now();
+      if (!data.saveName || !String(data.saveName).trim()) data.saveName = `Save ${idx + 1}`;
+      slots[idx] = data;
+      const ok = writeAllSlots(slots);
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
-      return true;
+      return ok;
     } catch (e) {
       return false;
     }
   },
+  deleteSlot(slotIndex) {
+    const slots = readAllSlots();
+    const idx = Math.min(MAX_SAVE_SLOTS - 1, Math.max(0, Math.floor(Number(slotIndex) || 0)));
+    slots[idx] = null;
+    writeAllSlots(slots);
+    const remaining = slots.find((s) => !!s);
+    try {
+      if (remaining) localStorage.setItem(SAVE_KEY, JSON.stringify(remaining));
+      else localStorage.removeItem(SAVE_KEY);
+    } catch (e) { /* abaikan */ }
+  },
   reset() {
-    try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage tidak tersedia */ }
+    try {
+      localStorage.removeItem(SLOTS_STORAGE_KEY);
+      localStorage.removeItem(SAVE_KEY);
+    } catch (e) { /* storage tidak tersedia */ }
   }
 };
 

@@ -1019,7 +1019,10 @@ export class HubWorld {
     setTex(meadow.map, 42, 27); setTex(meadow.bump, 42, 27);
 
     const path = stonePathTexture();
-    setTex(path.map, 4, 18); setTex(path.bump, 4, 18);
+    setTex(path.map, 3, 3); setTex(path.bump, 3, 3);
+
+    const pathUnit = stonePathTexture();
+    setTex(pathUnit.map, 1, 1); setTex(pathUnit.bump, 1, 1);
 
     const stoneTex = setTex(repoWallTexture(), 3, 2);
     const stoneBump = setTex(repoWallBumpTexture(), 3, 2);
@@ -1063,6 +1066,15 @@ export class HubWorld {
     return {
       grass: new THREE.MeshStandardMaterial({ map: meadow.map, bumpMap: meadow.bump, bumpScale: 0.08, roughness: 0.88 }),
       road: new THREE.MeshStandardMaterial({ map: path.map, bumpMap: path.bump, bumpScale: 0.09, roughness: 0.72 }),
+      roadTile: new THREE.MeshStandardMaterial({
+        map: pathUnit.map,
+        bumpMap: pathUnit.bump,
+        bumpScale: 0.09,
+        roughness: 0.72,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1
+      }),
       stone: new THREE.MeshStandardMaterial({ map: stoneTex, bumpMap: stoneBump, bumpScale: 0.12, roughness: 0.78 }),
       pebble: new THREE.MeshStandardMaterial({ map: pebble.map, bumpMap: pebble.bump, bumpScale: 0.08, roughness: 0.75 }),
       caveDark: new THREE.MeshBasicMaterial({ color: 0x07080a }),
@@ -1193,22 +1205,34 @@ export class HubWorld {
     ground.receiveShadow = true;
     this.group.add(ground);
 
-    const addRoad = (w, d, x, z) => {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m.road);
+    const addRoad = (w, d, x, z, y = 0.035) => {
+      // Skala UV sesuai ukuran asli (meter) agar batu jalan selalu persegi tajam & TIDAK pernah melar atau glitch dari samping!
+      const geo = new THREE.PlaneGeometry(w, d);
+      const uv = geo.attributes.uv;
+      const su = w / 3.4;
+      const sv = d / 3.4;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+      }
+      uv.needsUpdate = true;
+      const p = new THREE.Mesh(geo, m.roadTile);
       p.rotation.x = -Math.PI / 2;
-      p.position.set(x, 0.02, z);
+      p.position.set(x, y, z);
       p.receiveShadow = true;
       this.group.add(p);
     };
-    addRoad(6.8, 70, 0, -7);       // Jalan batu utara-selatan sampai tebing pemandangan laut!
-    addRoad(70, 6.4, 4, 1);        // Jalan barat-timur
-    addRoad(76, 8.5, 0, -22);      // Pelataran 6 Goa Dungeon
-    addRoad(22.0, 34, 30.5, 0.5);  // Teras 8 PC Station (2 baris)
-    addRoad(9.0, 38, -25, 0);      // Teras 6 Role Dojo
-    addRoad(14, 10, 14.5, 22.5);   // Halaman Armory Forge
-    addRoad(28, 12, -22, 24.5);    // Halaman Special Portal Cyberpunk & Frostbyte
-    addRoad(14, 12, 30.5, 26.5);   // Halaman Special Portal Magma Volcano
-    addRoad(14, 16, 0, 32.5);      // Halaman Special Portal F1 Grand Prix Museum
+    // Jalan & pelataran dipisah rapi tanpa bidang tumpang-tindih (ZERO z-fighting dari arah mana pun!)
+    addRoad(6.8, 19.5, 0, -36.5, 0.035);   // Jalan utara: dari Pelataran Dungeon (z=-26.75) sampai Dermaga Laut (z=-46.25)
+    addRoad(6.8, 43.0, 0, 3.25, 0.035);    // Jalan tengah-selatan: dari Pelataran Dungeon (z=-18.25) sampai Spawn/F1 (z=24.75)
+    addRoad(17.1, 6.4, -11.95, 1, 0.035);  // Jalan barat (x=-20.5..-3.4, persis menyambung ke jalan tengah & Dojo!)
+    addRoad(16.1, 6.4, 11.45, 1, 0.035);   // Jalan timur (x=3.4..19.5, persis menyambung ke jalan tengah & Stasiun PC!)
+    addRoad(76, 8.5, 0, -22.5, 0.035);     // Pelataran 6 Goa Dungeon (z=-26.75..-18.25)
+    addRoad(22.0, 34, 30.5, 0.5, 0.035);   // Teras 8 PC Station (x=19.5..41.5, z=-16.5..17.5)
+    addRoad(9.0, 36.7, -25, 0.15, 0.035);  // Teras 7 Role Dojo (x=-29.5..-20.5, z=-18.2..18.5)
+    addRoad(14, 10, 14.5, 22.5, 0.035);    // Halaman Armory Forge
+    addRoad(28, 12, -22, 24.5, 0.035);     // Halaman Special Portal Cyberpunk & Frostbyte
+    addRoad(14, 12, 30.5, 26.5, 0.035);    // Halaman Special Portal Magma Volcano
+    addRoad(14, 16, 0, 32.75, 0.035);      // Halaman Special Portal F1 Grand Prix Museum (z=24.75..40.75)
 
     // Perbukitan & pegunungan berkabut Tsushima (hanya di barat, selatan, & timur — utara terbuka ke LAUT!)
     const hillGeo = new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -1727,8 +1751,8 @@ export class HubWorld {
     foamRing.position.y = -1.46;
     islG.add(foamRing);
 
-    // Jalan batu dari ujung jembatan langsung menuju Lobby Lift Menara
-    this.box(5.8, 0.06, 17.0, m.road, 0, DECK_Y + 0.02, -93.0, { cast: false });
+    // Jalan batu dari ujung jembatan langsung menuju Lobby Lift Menara (tanpa tumpang-tindih!)
+    this.box(5.8, 0.06, 12.2, m.road, 0, DECK_Y + 0.02, -90.6, { cast: false });
     this.box(8.8, 0.08, 7.6, m.road, 0, DECK_Y + 0.03, -100.5, { cast: false });
 
     // Collider lantai pulau + batas tepi pulau (sisi selatan terbelah di x = -3.3..+3.3 untuk jembatan!)
@@ -2802,34 +2826,84 @@ export class HubWorld {
   }
 
   _buildSigns() {
+    // Papan petunjuk kuil Jepang (Kōsatsu) bertiang samping kiri-kanan + kanvas 1024x512 tajam (ZERO tiang tembus & ZERO teks tabrakan!)
     const m = this.mats;
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 3.0, 12), m.darkWood);
-    post.position.set(0, 1.5, 6.2);
-    this.group.add(post);
-    this.addColliderBox(-0.25, 0, 5.95, 0.25, 3.0, 6.45);
-    const tex = canvasTexture(makeCanvas(512, 256, (g, w, h) => {
-      g.fillStyle = '#fff9ee'; g.fillRect(0, 0, w, h);
-      g.strokeStyle = '#c92a1d'; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
-      g.fillStyle = '#1b1714'; g.textBaseline = 'middle';
-      g.font = '900 28px "Segoe UI", Arial, sans-serif';
-      g.textAlign = 'center';
-      g.fillText('\u25B2 6 DUNGEON & JEMBATAN PULAU BINUS', w / 2, 54);
-      g.textAlign = 'left';
-      g.fillText('\u25C4 7 DOJO ROLE & KOI', 20, 126);
-      g.textAlign = 'right';
-      g.fillText('8 STASIUN PC \u25BA', w - 24, 126);
-      g.fillStyle = '#c92a1d';
-      g.textAlign = 'center';
-      g.font = '800 22px "Segoe UI", Arial, sans-serif';
-      g.fillText('\u25BC 4 SPECIAL PORTAL (CYBER/ES/LAVA/F1)', w / 2, 202);
-    }));
-    const signMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 });
-    const board = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 1.8), signMat);
-    board.position.set(0, 2.9, 6.32);
+    const sz = 6.2;
+    const anis = this.game.renderer ? Math.min(8, this.game.renderer.capabilities.getMaxAnisotropy()) : 4;
+
+    // 2 Tiang kayu di kiri & kanan papan (di luar bidang tulisan!) + atap genteng kecil
+    for (const sx of [-2.06, 2.06]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 4.0, 12), m.darkWood);
+      post.position.set(sx, 2.0, sz);
+      post.castShadow = true;
+      this.group.add(post);
+      this.addColliderBox(sx - 0.2, 0, sz - 0.2, sx + 0.2, 3.8, sz + 0.2);
+    }
+    // Palang bawah, bingkai papan, & atap kuil kecil
+    this.box(4.2, 0.14, 0.18, m.darkWood, 0, 1.85, sz, { cast: false });
+    this.box(4.1, 2.02, 0.14, m.darkWood, 0, 2.95, sz, { cast: false });
+    this.box(4.7, 0.22, 0.56, m.vermilion, 0, 4.05, sz, { cast: false });
+    this.box(4.9, 0.2, 0.76, m.darkRoof, 0, 4.24, sz, { cast: false });
+
+    const drawBoard = (topText, leftText, rightText, botText) => {
+      const t = canvasTexture(makeCanvas(1024, 512, (g, w, h) => {
+        g.fillStyle = '#fff9ee';
+        g.fillRect(0, 0, w, h);
+        g.strokeStyle = '#c92a1d';
+        g.lineWidth = 18;
+        g.strokeRect(10, 10, w - 20, h - 20);
+        // Garis pemisah tipis antar baris agar super rapi & mudah dibaca
+        g.strokeStyle = 'rgba(201, 42, 29, 0.22)';
+        g.lineWidth = 4;
+        g.beginPath();
+        g.moveTo(42, 168); g.lineTo(w - 42, 168);
+        g.moveTo(42, 344); g.lineTo(w - 42, 344);
+        g.moveTo(w / 2, 192); g.lineTo(w / 2, 320);
+        g.stroke();
+
+        g.textBaseline = 'middle';
+        // Baris 1: Arah depan (utara / selatan)
+        g.fillStyle = '#1b1714';
+        g.font = '900 38px "Segoe UI", Arial, sans-serif';
+        g.textAlign = 'center';
+        g.fillText(topText, w / 2, 96);
+
+        // Baris 2: Kiri & Kanan terpisah rapi di masing-masing kolom!
+        g.font = '900 34px "Segoe UI", Arial, sans-serif';
+        g.fillText(leftText, w * 0.26, 256);
+        g.fillText(rightText, w * 0.74, 256);
+
+        // Baris 3: Arah belakang
+        g.fillStyle = '#c92a1d';
+        g.font = '900 33px "Segoe UI", Arial, sans-serif';
+        g.fillText(botText, w / 2, 424);
+      }));
+      t.anisotropy = anis;
+      return t;
+    };
+
+    // Sisi depan (terlihat saat jalan dari Spawn ke Utara)
+    const frontTex = drawBoard(
+      '\u25B2 6 DUNGEON  \u2022  JEMBATAN PULAU BINUS',
+      '\u25C4 7 DOJO ROLE & KOI',
+      '8 STASIUN PC & SKIN \u25BA',
+      '\u25BC 4 SPECIAL PORTAL (CYBER \u2022 ES \u2022 LAVA \u2022 F1)'
+    );
+    const frontMat = new THREE.MeshStandardMaterial({ map: frontTex, roughness: 0.48 });
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(3.92, 1.88), frontMat);
+    board.position.set(0, 2.95, sz + 0.09);
     this.group.add(board);
-    this.box(3.7, 1.9, 0.12, m.darkWood, 0, 2.9, 6.22, { cast: false });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 1.8), signMat);
-    back.position.set(0, 2.9, 6.12);
+
+    // Sisi belakang (terlihat saat kembali dari Dungeon ke Selatan — arah kiri/kanan otomatis tepat!)
+    const backTex = drawBoard(
+      '\u25B2 SPAWN  \u2022  4 SPECIAL PORTAL (CYBER/ES/LAVA/F1)',
+      '\u25C4 8 STASIUN PC & SKIN',
+      '7 DOJO ROLE & KOI \u25BA',
+      '\u25BC 6 DUNGEON  \u2022  JEMBATAN PULAU BINUS'
+    );
+    const backMat = new THREE.MeshStandardMaterial({ map: backTex, roughness: 0.48 });
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(3.92, 1.88), backMat);
+    back.position.set(0, 2.95, sz - 0.09);
     back.rotation.y = Math.PI;
     this.group.add(back);
   }

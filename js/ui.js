@@ -44,6 +44,7 @@ const IDS = [
   'armory-modal', 'armory-close', 'armory-scrap', 'armory-cuda', 'armory-list', 'armory-detail',
   'gen-modal', 'gen-close', 'gen-modal-active', 'gen-modal-cuda', 'gen-grid',
   'skin-modal', 'skin-close', 'skin-modal-crystals', 'skin-tabs', 'skin-grid',
+  'skin-preview-canvas', 'skin-preview-title', 'skin-preview-tag',
   'cpu-modal', 'btn-cpu-intel', 'btn-cpu-amd', 'cpu-intel-name', 'cpu-amd-name',
   'clear-modal', 'clear-title', 'clear-stats', 'btn-clear-hub',
   'gameover-modal', 'btn-gameover-hub',
@@ -229,6 +230,8 @@ export class UI {
     const p = document.createElement('div');
     p.className = 'popup' + (big ? ' big' : '');
     p.style.setProperty('--c', color);
+    // Fade-out mengikuti durasi sebenarnya (sebelumnya hard-coded 2.8s -> popup ms>3.3s menghilang dini)
+    p.style.animationDelay = '0s,' + Math.max(0.6, (ms - 450) / 1000).toFixed(2) + 's';
     p.innerHTML =
       (kicker ? `<div class="p-kicker">${escapeHtml(kicker)}</div>` : '') +
       `<div class="p-title">${escapeHtml(title)}</div>` +
@@ -666,7 +669,7 @@ export class UI {
   }
 
   showStageClear(info, onDone) {
-    this.el['clear-title'].textContent = `Stage ${info.stageId}: ${info.stageName} (Gen ${info.gen})`;
+    this.el['clear-title'].textContent = info.titleOverride || `Stage ${info.stageId}: ${info.stageName} (Gen ${info.gen})`;
     const secs = Math.floor(info.time);
     const mm = String(Math.floor(secs / 60)).padStart(2, '0');
     const ss = String(secs % 60).padStart(2, '0');
@@ -749,7 +752,7 @@ export class UI {
     }
   }
 
-  renderSkinCatalog(data, activeCat, onCategory, onEquip, onUnlock) {
+  renderSkinCatalog(data, activeCat, onCategory, onEquip, onUnlock, onPreview) {
     const crystals = data.crystals || 0;
     const unlocked = new Set(data.unlockedSkins || [DEFAULT_SKIN]);
     const activeSkin = data.activeSkin || DEFAULT_SKIN;
@@ -777,6 +780,10 @@ export class UI {
       const card = document.createElement('div');
       card.className = 'skin-card' + (isEquipped ? ' equipped' : isOwned ? ' unlocked' : ' locked');
       card.style.setProperty('--sk', sk.accent);
+      if (onPreview) {
+        card.addEventListener('mouseenter', () => onPreview(id));
+        card.addEventListener('click', () => onPreview(id));
+      }
 
       const dots = (sk.swatch || [sk.accent])
         .map((c) => `<span class="skin-dot" style="background:${c}"></span>`)

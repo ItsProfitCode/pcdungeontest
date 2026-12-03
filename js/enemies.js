@@ -270,18 +270,21 @@ class PooledEnemy {
     this.onDeath = null;
   }
 
-  spawn(typeId, pos, gen, roomIdx, onDeath) {
+  spawn(typeId, pos, gen, roomIdx, onDeath, scaleOpts = null) {
     const cfg = ENEMY_TYPES[typeId] || ENEMY_TYPES.bug_crawler;
     const mult = GEN_MULT[gen] || 1;
+    const hpMul = (scaleOpts && scaleOpts.hpMul) || 1;
+    const dmgMul = (scaleOpts && scaleOpts.dmgMul) || 1;
+    this.speedMul = (scaleOpts && scaleOpts.spdMul) || 1;
     this.typeId = typeId;
     this.cfg = cfg;
     this.alive = true;
     this.root.visible = true;
     this.pos.copy(pos);
     this.vel.set(0, 0, 0);
-    this.maxHp = Math.round(cfg.hp * mult);
+    this.maxHp = Math.round(cfg.hp * mult * hpMul);
     this.hp = this.maxHp;
-    this.dmg = Math.round(cfg.dmg * mult);
+    this.dmg = Math.round(cfg.dmg * mult * dmgMul);
     this.radius = cfg.radius;
     this.height = cfg.height;
     this.facing = Math.random() * Math.PI * 2;
@@ -375,11 +378,11 @@ export class EnemyManager {
     }
   }
 
-  spawn(typeId, pos, gen, roomIdx, onDeath) {
+  spawn(typeId, pos, gen, roomIdx, onDeath, scaleOpts = null) {
     for (let i = 0; i < this.pool.length; i++) {
       const e = this.pool[i];
       if (!e.alive) {
-        e.spawn(typeId, pos, gen, roomIdx, onDeath);
+        e.spawn(typeId, pos, gen, roomIdx, onDeath, scaleOpts);
         return e;
       }
     }
@@ -466,7 +469,7 @@ export class EnemyManager {
           e.root.rotation.y = e.facing;
           const idealRange = e.cfg.ranged ? Math.max(4.5, e.cfg.range * 0.72) : (e.cfg.range - 0.35);
           if (dist > idealRange) {
-            const spd = e.cfg.speed * (e.slowT > 0 ? 0.6 : 1);
+            const spd = e.cfg.speed * (e.speedMul || 1) * (e.slowT > 0 ? 0.6 : 1);
             moveX = (dx / (dist || 1)) * spd;
             moveZ = (dz / (dist || 1)) * spd;
           }

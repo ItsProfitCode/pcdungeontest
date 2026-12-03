@@ -6,7 +6,7 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>STEAL A PC</title>
   <link rel="icon" type="image/x-icon" href="app/icon.ico">
-  <link rel="stylesheet" href="style.css?v=20261203">
+  <link rel="stylesheet" href="style.css?v=20261203s">
   <script>
     // Cek WebGL sebelum modul dimuat agar pesan error selalu tampil.
     (function () {
@@ -40,22 +40,25 @@
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-      "./js/audio.js": "./js/audio.js?v=20261203",
-      "./js/binusmap.js": "./js/binusmap.js?v=20261203",
-      "./js/boss.js": "./js/boss.js?v=20261203",
-      "./js/combat.js": "./js/combat.js?v=20261203",
-      "./js/cybermap.js": "./js/cybermap.js?v=20261203",
-      "./js/dungeon.js": "./js/dungeon.js?v=20261203",
-      "./js/enemies.js": "./js/enemies.js?v=20261203",
-      "./js/f1map.js": "./js/f1map.js?v=20261203",
-      "./js/items.js": "./js/items.js?v=20261203",
-      "./js/main.js": "./js/main.js?v=20261203",
-      "./js/pcbuild.js": "./js/pcbuild.js?v=20261203",
-      "./js/player.js": "./js/player.js?v=20261203",
-      "./js/save.js": "./js/save.js?v=20261203",
-      "./js/secretroom.js": "./js/secretroom.js?v=20261203",
-      "./js/ui.js": "./js/ui.js?v=20261203",
-      "./js/world.js": "./js/world.js?v=20261203"
+      "./js/audio.js": "./js/audio.js?v=20261203s",
+      "./js/binusmap.js": "./js/binusmap.js?v=20261203s",
+      "./js/boss.js": "./js/boss.js?v=20261203s",
+      "./js/chinesedragon.js": "./js/chinesedragon.js?v=20261203s",
+      "./js/titisanjensen.js": "./js/titisanjensen.js?v=20261203s",
+      "./js/combat.js": "./js/combat.js?v=20261203s",
+      "./js/cybermap.js": "./js/cybermap.js?v=20261203s",
+      "./js/dungeon.js": "./js/dungeon.js?v=20261203s",
+      "./js/enemies.js": "./js/enemies.js?v=20261203s",
+      "./js/f1map.js": "./js/f1map.js?v=20261203s",
+      "./js/finalboss.js": "./js/finalboss.js?v=20261203s",
+      "./js/items.js": "./js/items.js?v=20261203s",
+      "./js/main.js": "./js/main.js?v=20261203s",
+      "./js/pcbuild.js": "./js/pcbuild.js?v=20261203s",
+      "./js/player.js": "./js/player.js?v=20261203s",
+      "./js/save.js": "./js/save.js?v=20261203s",
+      "./js/secretroom.js": "./js/secretroom.js?v=20261203s",
+      "./js/ui.js": "./js/ui.js?v=20261203s",
+      "./js/world.js": "./js/world.js?v=20261203s"
     }
   }
   </script>
@@ -417,17 +420,28 @@
 
   <!-- KATALOG SKIN (ORIGINAL R.E.P.O., NARUTO, X-MEN) -->
   <div id="skin-modal" class="screen hidden">
-    <div class="panel wide">
+    <div class="panel wide skin-panel-wide">
       <div class="panel-head">
-        <h2>Katalog Skin Karakter</h2>
+        <h2>Katalog Skin Karakter High-Poly 3D</h2>
         <button id="skin-close" class="btn small-btn">Tutup (K)</button>
       </div>
       <div class="skin-topbar">
         <div class="skin-crystal-pill">&#128142; Kristal Skin: <b id="skin-modal-crystals">0</b></div>
-        <div class="skin-hint">Selesaikan Raid (Cyber / Es / Lava / BINUS / Dungeon) &rarr; dapat <b>+1 Kristal</b> untuk tukar <b>1 Skin</b> pilihanmu!</div>
+        <div class="skin-hint">Selesaikan Raid / Altar Pulau Naga &rarr; dapat <b>+1 Kristal</b> untuk tukar <b>1 Skin High-Poly</b> pilihanmu!</div>
       </div>
       <div id="skin-tabs" class="skin-tabs"></div>
-      <div id="skin-grid" class="skin-grid"></div>
+      <div class="skin-layout">
+        <div class="skin-stage-box">
+          <div class="skin-stage-badge">LIVE 3D HIGH-POLY</div>
+          <canvas id="skin-preview-canvas" width="320" height="380"></canvas>
+          <div class="skin-stage-meta">
+            <span id="skin-preview-tag" class="skin-tag">BASE HIGH-POLY</span>
+            <div id="skin-preview-title" class="skin-stage-title">Viking Medieval Warrior</div>
+            <div class="skin-stage-tip">Seret 360&deg; atau arahkan kursor ke kartu skin untuk pratinjau langsung</div>
+          </div>
+        </div>
+        <div id="skin-grid" class="skin-grid"></div>
+      </div>
     </div>
   </div>
 
@@ -537,6 +551,6 @@
 
   <div id="fade"></div>
 
-  <script type="module" src="js/main.js?v=20261203"></script>
+  <script type="module" src="js/main.js?v=20261203s"></script>
 </body>
 </html>

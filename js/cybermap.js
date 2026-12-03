@@ -1,7 +1,7 @@
 // cybermap.js — 3 Map Dunia Spesial dengan variasi tema ekstrem: Neo Cyber City 2099 (Cyberpunk), Frostbyte Glacier (Es/Aurora), & Magma Volcano Forge (Gunung Berapi).
 import * as THREE from 'three';
 import { RARITIES, generateEquipment, formatNum } from './items.js';
-import { canvasTexture, makeCanvas, makeLabelSprite, roundRect, addSurfaceGrain, makeBumpFromCanvas, brushedMetalTexture } from './world.js';
+import { canvasTexture, makeCanvas, makeLabelSprite, roundRect, addSurfaceGrain, makeBumpFromCanvas, brushedMetalTexture, createArcPortalVisual } from './world.js';
 import { disposeTree } from './player.js';
 
 export const SPECIAL_MAPS = {
@@ -579,39 +579,40 @@ export class CyberMapWorld {
   }
 
   _buildReturnPortal() {
-    const m = this.mats;
     const px = 0;
     const pz = 34;
     const g = new THREE.Group();
     g.position.set(px, 0, pz);
+    g.rotation.y = Math.PI;
     this.group.add(g);
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 0.35, 24), m.dark);
-    base.position.y = 0.175;
-    g.add(base);
-    this.returnRingA = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.14, 10, 36), m.cyan);
-    this.returnRingA.position.y = 2.8;
-    g.add(this.returnRingA);
-    this.returnRingB = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.1, 10, 36), m.magenta);
-    this.returnRingB.position.y = 2.8;
-    g.add(this.returnRingB);
-    const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(1.75, 28),
-      new THREE.MeshBasicMaterial({ color: this.cfg.accent, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+    const stoneByTheme = {
+      cyber:   { stone: 0x9aaec2, relief: 0x62748a, trim: 0x26354a },
+      frost:   { stone: 0xcbe8f7, relief: 0x8db6cc, trim: 0x3a6485 },
+      volcano: { stone: 0x8c736b, relief: 0x5c4640, trim: 0x3d1e17 }
+    };
+    const st = stoneByTheme[this.themeId] || stoneByTheme.cyber;
+    this.returnPortalVisual = createArcPortalVisual(g, {
+      scale: 0.84,
+      color1: this.cfg.accent,
+      color2: this.cfg.accent2,
+      css: this.cfg.css,
+      stoneHex: st.stone,
+      reliefHex: st.relief,
+      trimHex: st.trim,
+      auraPower: 1.5,
+      tierLevel: 5
+    });
+    this.colliders.push(
+      new THREE.Box3(new THREE.Vector3(px - 3.6, 0, pz - 1.7), new THREE.Vector3(px - 1.35, 8.5, pz + 1.7)),
+      new THREE.Box3(new THREE.Vector3(px + 1.35, 0, pz - 1.7), new THREE.Vector3(px + 3.6, 8.5, pz + 1.7))
     );
-    disc.position.y = 2.8;
-    g.add(disc);
-    const lbl = makeLabelSprite(['PORTAL KEMBALI', 'Tsushima Hub'], { accent: this.cfg.css, titleColor: this.cfg.titleCss, lineHeight: 0.45 });
-    lbl.position.set(0, 5.6, 0);
+    const lbl = makeLabelSprite(['PORTAL KEMBALI', 'Tsushima Hub', 'Masuki Portal untuk Kembali'], { accent: this.cfg.css, titleColor: this.cfg.titleCss, lineHeight: 0.45 });
+    lbl.position.set(0, 9.4, 0.4);
     g.add(lbl);
 
-    this.interactables.push({
-      id: 'special-return',
-      pos: new THREE.Vector3(px, 0, pz - 1.5),
-      radius: 3.6,
-      label: () => '[E] Kembali ke Tsushima Hub',
-      action: () => this.game.exitCyberMap()
-    });
+    this.returnPortalPos = new THREE.Vector3(px, 0, pz);
+    this.portalCooldown = 1.4;
   }
 
   _buildRaidTerminal() {
@@ -805,9 +806,20 @@ export class CyberMapWorld {
 
   update(dt) {
     this.time += dt;
-    if (this.returnRingA) {
-      this.returnRingA.rotation.z += dt * 1.4;
-      this.returnRingB.rotation.z -= dt * 2.0;
+    if (this.returnPortalVisual) this.returnPortalVisual.animate(dt, this.time, 0.6);
+    if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    if (this.portalCooldown <= 0 && this.returnPortalPos && this.game.state === 'playing' && !this.game.transitioning) {
+      const pList = (this.game.coop && this.game.coop.active && this.game.player2)
+        ? [this.game.player, this.game.player2] : [this.game.player];
+      for (let i = 0; i < pList.length; i++) {
+        const pl = pList[i];
+        if (!pl || pl.isDefeated) continue;
+        if (Math.abs(pl.pos.x - this.returnPortalPos.x) <= 1.45 && Math.abs(pl.pos.z - this.returnPortalPos.z) <= 1.35 && pl.pos.y < 3.6) {
+          this.portalCooldown = 1.6;
+          this.game.exitCyberMap();
+          break;
+        }
+      }
     }
     for (const h of this.holos) {
       h.rotation.y += dt * 1.2;

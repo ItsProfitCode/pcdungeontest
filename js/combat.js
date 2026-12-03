@@ -1,5 +1,6 @@
 // combat.js — sistem combat 5 role (termasuk lempar rantai Blades of Chaos), object pooling, Virus Zone, dan damage number.
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROLES, computeStats, isFreeAimRole, queryCollidersAABB } from './items.js';
 import { createChaosBladeMesh, disposeTree } from './player.js';
 
@@ -9,6 +10,7 @@ const MAX_BEAMS = 64;
 const MAX_SHOCKWAVES = 24;
 const MAX_SLASHES = 12;
 const MAX_EXPLOSIONS = 48;
+const MAX_MESH_EXPLOSIONS = 12;
 const MAX_DMG_NUMS = 36;
 
 export class CombatSys {
@@ -218,6 +220,110 @@ export class CombatSys {
       this.group.add(mesh);
       this.expPool.push({ active: false, additive, mesh, mat, t: 0, dur: 0.5, startR: 1, endR: 2, riseY: 1, baseOp: mat.opacity });
     }
+
+    // Pool Ledakan 3D 12-Frame Timeframe (lazy-load setelah frame interaktif pertama agar startup cepat!)
+    this.expFrameGeos = [];
+    this.expFrameTex = null;
+    this.meshExpPool = [];
+    const deferLoad = () => this._initTimeframeExplosionPool();
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(deferLoad, { timeout: 1500 });
+    else setTimeout(deferLoad, 900);
+  }
+
+  _initTimeframeExplosionPool() {
+    const loader = new GLTFLoader();
+    loader.load(
+      'assets/timeframe_explosion.glb',
+      (gltf) => {
+        const geos = new Array(12).fill(null);
+        let sharedTex = null;
+        gltf.scene.traverse((obj) => {
+          if (!obj.isMesh || !obj.geometry) return;
+          const m = /^Frame_(\d+)$/.exec(obj.name || '');
+          if (m) {
+            const idx = parseInt(m[1], 10);
+            if (idx >= 0 && idx < 12) geos[idx] = obj.geometry;
+          }
+          if (!sharedTex && obj.material && obj.material.map) {
+            sharedTex = obj.material.map;
+          }
+        });
+        const valid = geos.filter(Boolean);
+        if (!valid.length) return;
+        this.expFrameGeos = valid;
+        this.expFrameTex = sharedTex;
+
+        for (let i = 0; i < MAX_MESH_EXPLOSIONS; i++) {
+          const mat = new THREE.MeshStandardMaterial({
+            map: sharedTex,
+            emissive: new THREE.Color(0xffb454),
+            emissiveMap: sharedTex,
+            emissiveIntensity: 1.5,
+            roughness: 0.82,
+            metalness: 0.0,
+            transparent: true,
+            opacity: 1.0,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          const mesh = new THREE.Mesh(valid[0], mat);
+          mesh.visible = false;
+          mesh.frustumCulled = false;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          mesh.renderOrder = 3;
+          this.group.add(mesh);
+          this.meshExpPool.push({
+            active: false,
+            mesh,
+            mat,
+            t: 0,
+            dur: 1.05,
+            baseScale: 3.5,
+            frameIdx: 0,
+            emissiveHex: 0xffb454
+          });
+        }
+      },
+      undefined,
+      (err) => {
+        console.warn('[CombatSys] Gagal memuat assets/timeframe_explosion.glb:', err);
+      }
+    );
+  }
+
+  // Mainkan animasi ledakan 3D 12-frame (timeframe_explosion.glb) di titik pos!
+  spawnTimeframeExplosion(pos, radius = 5.0, opts = {}) {
+    if (!this.expFrameGeos.length || !this.meshExpPool.length) return false;
+    const isNuke = !!opts.isNuke;
+    let slot = null;
+    let oldest = null;
+    let maxAge = -1;
+    for (let i = 0; i < this.meshExpPool.length; i++) {
+      const s = this.meshExpPool[i];
+      if (!s.active) { slot = s; break; }
+      const age = s.t / s.dur;
+      if (age > maxAge) { maxAge = age; oldest = s; }
+    }
+    if (!slot) slot = oldest;
+    slot.active = true;
+    slot.t = 0;
+    slot.dur = opts.dur || (isNuke ? 1.55 : 1.05);
+    slot.baseScale = Math.max(1.2, radius * (isNuke ? 0.92 : 0.78));
+    slot.frameIdx = 0;
+    slot.emissiveHex = opts.emissive !== undefined ? opts.emissive : 0xffb454;
+
+    slot.mat.color.setHex(opts.tint !== undefined ? opts.tint : 0xffffff);
+    slot.mat.emissive.setHex(slot.emissiveHex);
+    slot.mat.emissiveIntensity = isNuke ? 1.95 : 1.65;
+    slot.mat.opacity = 1.0;
+
+    slot.mesh.geometry = this.expFrameGeos[0];
+    slot.mesh.position.set(pos.x, Math.max(0.04, pos.y - 0.2), pos.z);
+    slot.mesh.rotation.set(0, Math.random() * Math.PI * 2, 0);
+    slot.mesh.scale.setScalar(slot.baseScale * 0.72);
+    slot.mesh.visible = true;
+    return true;
   }
 
   _initDamagePool() {
@@ -344,6 +450,12 @@ export class CombatSys {
     for (let i = 0; i < this.slashPool.length; i++) {
       this.slashPool[i].active = false;
       this.slashPool[i].mesh.visible = false;
+    }
+    if (this.meshExpPool) {
+      for (let i = 0; i < this.meshExpPool.length; i++) {
+        this.meshExpPool[i].active = false;
+        this.meshExpPool[i].mesh.visible = false;
+      }
     }
     for (let i = 0; i < this.expPool.length; i++) {
       this.expPool[i].active = false;
@@ -543,7 +655,7 @@ export class CombatSys {
     const py = Math.max(0.25, pos.y);
     const pz = pos.z;
     const p = this._tmpF.set(px, py, pz);
-    this.game.audio.explosion();
+    this.game.audio.explosion(isNuke);
     this.game.camRig.shake(isNuke ? 0.95 : 0.55);
     this.game.input.rumble(isNuke ? 420 : 210, isNuke ? 0.9 : 0.45, isNuke ? 1.0 : 0.78);
 
@@ -575,31 +687,31 @@ export class CombatSys {
       slot.mesh.visible = true;
     };
 
-    // 1. Kilat inti putih-kuning menyilaukan
-    addSphere(0xfffbe0, radius * 0.15, radius * 0.62, 0.22, 0.4, true);
-    // 2. Bola api jingga-merah mengembang
-    addSphere(0xff5212, radius * 0.22, radius * 0.92, isNuke ? 0.85 : 0.52, isNuke ? 2.4 : 1.1, true);
-    // 3. Kepulan asap gelap & bara api mengepul ke atas
-    const puffCount = isNuke ? 9 : 6;
-    for (let i = 0; i < puffCount; i++) {
-      const ang = (i / puffCount) * Math.PI * 2;
-      const d = radius * 0.32;
-      addSphere(
-        i % 3 === 0 ? 0xff941a : 0x2a2626,
-        radius * 0.16,
-        radius * (0.48 + (i % 3) * 0.12),
-        isNuke ? 1.25 : 0.82,
-        isNuke ? 4.8 : 2.5,
-        i % 3 === 0,
-        Math.cos(ang) * d,
-        0.3 + (i % 2) * 0.5,
-        Math.sin(ang) * d
-      );
-    }
-    if (isNuke) {
-      // Cendawan awan nuke di atas
-      addSphere(0xff6b1a, radius * 0.3, radius * 1.1, 1.15, 6.2, true, 0, 2.0, 0);
-      addSphere(0x3a2e2e, radius * 0.35, radius * 1.25, 1.4, 7.2, false, 0, 2.6, 0);
+    // 1. Ledakan 3D 12-Frame Timeframe (model 3D utama!) + kilat inti menyilaukan
+    const played3D = this.spawnTimeframeExplosion(p, radius, { isNuke });
+    addSphere(0xfffbe0, radius * 0.16, radius * 0.58, 0.20, 0.35, true);
+    if (!played3D) {
+      // Fallback bola api sementara assets/timeframe_explosion.glb masih dimuat
+      addSphere(0xff5212, radius * 0.22, radius * 0.92, isNuke ? 0.85 : 0.52, isNuke ? 2.4 : 1.1, true);
+      const puffCount = isNuke ? 9 : 6;
+      for (let i = 0; i < puffCount; i++) {
+        const ang = (i / puffCount) * Math.PI * 2;
+        const d = radius * 0.32;
+        addSphere(
+          i % 3 === 0 ? 0xff941a : 0x2a2626,
+          radius * 0.16,
+          radius * (0.48 + (i % 3) * 0.12),
+          isNuke ? 1.25 : 0.82,
+          isNuke ? 4.8 : 2.5,
+          i % 3 === 0,
+          Math.cos(ang) * d,
+          0.3 + (i % 2) * 0.5,
+          Math.sin(ang) * d
+        );
+      }
+    } else if (isNuke) {
+      // Tambahan kilat plasma atas ekstra megah untuk Tactical Nuke!
+      addSphere(0xff8c1a, radius * 0.28, radius * 1.05, 0.45, 3.2, true, 0, 1.8, 0);
     }
 
     // 4. Cincin gelombang kejut ganda & hujan percikan bara api
@@ -1303,7 +1415,7 @@ export class CombatSys {
     const stats = computeStats(game.data);
 
     this.skill2Cd = role.skill2Cd || 9;
-    game.audio.skill(roleId);
+    game.audio.skill2(roleId);
 
     if (roleId === 'assassin') {
       // Phantom Kunai: lempar 5 belati bayangan menembus dalam kipas
@@ -1741,7 +1853,7 @@ export class CombatSys {
     const role = ROLES[roleId] || ROLES.sword;
     const stats = computeStats(g.data);
     s2.skill2Cd = role.skill2Cd || 9;
-    g.audio.skill(roleId);
+    g.audio.skill2(roleId);
 
     if (roleId === 'assassin') {
       p2.playAttack(0.8);
@@ -1840,7 +1952,7 @@ export class CombatSys {
   damageTarget(target, dmg, crit, type = 'normal', knockDir = null, knockForce = 1.0) {
     const actual = target.takeDamage(dmg, knockDir, knockForce, this.game.player.pos);
     if (actual <= 0) return;
-    this.game.audio.hit(crit);
+    this.game.audio.hit(crit, this.game.data ? this.game.data.role : null);
     this._tmpD.set(target.pos.x, target.pos.y + 1.1, target.pos.z);
     this.spawnBurst(this._tmpD, crit ? 0xffbf1a : 0x8fe000, crit ? 10 : 6, 5, 0.65);
     const label = type === 'backstab' ? `${actual} BACKSTAB!` : (crit ? `${actual}!` : `${actual}`);
@@ -2113,6 +2225,39 @@ export class CombatSys {
         ex.mesh.scale.setScalar(ex.startR + (ex.endR - ex.startR) * ease);
         ex.mesh.position.y += ex.riseY * dt * (1 - f * 0.5);
         ex.mat.opacity = ex.baseOp * Math.max(0, 1 - f * Math.sqrt(f));
+      }
+    }
+
+    // Update Animasi Ledakan 3D 12-Frame Timeframe (Pooled)
+    if (this.meshExpPool && this.expFrameGeos.length > 0) {
+      const nFrames = this.expFrameGeos.length;
+      for (let i = 0; i < this.meshExpPool.length; i++) {
+        const mx = this.meshExpPool[i];
+        if (!mx.active) continue;
+        mx.t += dt;
+        if (mx.t >= mx.dur) {
+          mx.active = false;
+          mx.mesh.visible = false;
+        } else {
+          const f = mx.t / mx.dur;
+          const fi = Math.min(nFrames - 1, Math.floor(f * nFrames));
+          if (fi !== mx.frameIdx) {
+            mx.frameIdx = fi;
+            mx.mesh.geometry = this.expFrameGeos[fi];
+          }
+          // Punch-in cepat di awal ledakan lalu sedikit memuai saat asap mengepul
+          const scMul = f < 0.16 ? (0.72 + (f / 0.16) * 0.32) : (1.04 + (f - 0.16) * 0.16);
+          mx.mesh.scale.setScalar(mx.baseScale * scMul);
+          // Cahaya api membara di frame awal -> mendingin menjadi kepulan asap di frame akhir
+          if (f < 0.35) {
+            mx.mat.emissiveIntensity = 1.75 - f * 1.4;
+          } else if (f < 0.75) {
+            mx.mat.emissiveIntensity = Math.max(0.28, 1.25 - (f - 0.35) * 2.2);
+          } else {
+            mx.mat.emissiveIntensity = Math.max(0.05, 0.28 * (1 - (f - 0.75) / 0.25));
+          }
+          mx.mat.opacity = f > 0.76 ? Math.max(0, 1 - (f - 0.76) / 0.24) : 1.0;
+        }
       }
     }
 

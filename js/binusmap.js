@@ -1,7 +1,7 @@
 // binusmap.js — Map Dunia "GEDUNG BINUS UNIVERSITY" (sesuai foto referensi: blok kaca biru langit + kisi putih + logo BINUS + podium fin vertikal + skyline apartemen + HIMTI Booth & Hackathon Raid).
 import * as THREE from 'three';
 import { RARITIES, generateEquipment, formatNum } from './items.js';
-import { canvasTexture, makeCanvas, makeLabelSprite, roundRect, addSurfaceGrain, makeBumpFromCanvas, brushedMetalTexture, spawnBambooForestFromGLB } from './world.js';
+import { canvasTexture, makeCanvas, makeLabelSprite, roundRect, addSurfaceGrain, makeBumpFromCanvas, brushedMetalTexture, spawnBambooForestFromGLB, createArcPortalVisual } from './world.js';
 import { disposeTree } from './player.js';
 
 // ===================== TEKSTUR REALISTIS GEDUNG BINUS & KOTA =====================
@@ -672,39 +672,34 @@ export class BinusMapWorld {
   }
 
   _buildReturnPortal() {
-    const m = this.mats;
     const px = 0;
     const pz = 38;
     const g = new THREE.Group();
     g.position.set(px, 0, pz);
+    g.rotation.y = Math.PI;
     this.group.add(g);
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 0.35, 24), m.dark);
-    base.position.y = 0.175;
-    g.add(base);
-    this.returnRingA = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.14, 10, 36), m.blue);
-    this.returnRingA.position.y = 2.8;
-    g.add(this.returnRingA);
-    this.returnRingB = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.1, 10, 36), m.orange);
-    this.returnRingB.position.y = 2.8;
-    g.add(this.returnRingB);
-    const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(1.75, 28),
-      new THREE.MeshBasicMaterial({ color: 0x0090da, transparent: true, opacity: 0.48, side: THREE.DoubleSide })
+    this.returnPortalVisual = createArcPortalVisual(g, {
+      scale: 0.84,
+      color1: 0x0090da,
+      color2: 0xf5a623,
+      css: '#0090da',
+      stoneHex: 0xe8e4db,
+      reliefHex: 0xb6b2a8,
+      trimHex: 0x2b5c8a,
+      auraPower: 1.5,
+      tierLevel: 5
+    });
+    this.colliders.push(
+      new THREE.Box3(new THREE.Vector3(px - 3.6, 0, pz - 1.7), new THREE.Vector3(px - 1.35, 8.5, pz + 1.7)),
+      new THREE.Box3(new THREE.Vector3(px + 1.35, 0, pz - 1.7), new THREE.Vector3(px + 3.6, 8.5, pz + 1.7))
     );
-    disc.position.y = 2.8;
-    g.add(disc);
-    const lbl = makeLabelSprite(['PORTAL KEMBALI', 'Rooftop Menara Tsushima'], { accent: '#0090da', titleColor: '#0077b6', lineHeight: 0.44 });
-    lbl.position.set(0, 5.6, 0);
+    const lbl = makeLabelSprite(['PORTAL KEMBALI', 'Rooftop Menara Tsushima', 'Masuki Portal untuk Kembali'], { accent: '#0090da', titleColor: '#0077b6', lineHeight: 0.44 });
+    lbl.position.set(0, 9.4, 0.4);
     g.add(lbl);
 
-    this.interactables.push({
-      id: 'binus-return',
-      pos: new THREE.Vector3(px, 0, pz - 1.8),
-      radius: 3.8,
-      label: () => '[E] Kembali ke Rooftop Menara Pulau',
-      action: () => this.game.exitBinusMap()
-    });
+    this.returnPortalPos = new THREE.Vector3(px, 0, pz);
+    this.portalCooldown = 1.4;
   }
 
   applyAtmosphere(scene) {
@@ -726,9 +721,20 @@ export class BinusMapWorld {
 
   update(dt) {
     this.time += dt;
-    if (this.returnRingA) {
-      this.returnRingA.rotation.z += dt * 1.4;
-      this.returnRingB.rotation.z -= dt * 2.0;
+    if (this.returnPortalVisual) this.returnPortalVisual.animate(dt, this.time, 1.8);
+    if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    if (this.portalCooldown <= 0 && this.returnPortalPos && this.game.state === 'playing' && !this.game.transitioning) {
+      const pList = (this.game.coop && this.game.coop.active && this.game.player2)
+        ? [this.game.player, this.game.player2] : [this.game.player];
+      for (let i = 0; i < pList.length; i++) {
+        const pl = pList[i];
+        if (!pl || pl.isDefeated) continue;
+        if (Math.abs(pl.pos.x - this.returnPortalPos.x) <= 1.45 && Math.abs(pl.pos.z - this.returnPortalPos.z) <= 1.35 && pl.pos.y < 3.6) {
+          this.portalCooldown = 1.6;
+          this.game.exitBinusMap();
+          break;
+        }
+      }
     }
     for (const h of this.holos) {
       h.rotation.y += dt * 1.3;

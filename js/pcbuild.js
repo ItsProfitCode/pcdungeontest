@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { SLOTS, SLOT_NAMES, GENS, componentName, computeCudaRate } from './items.js';
 import { makeLabelSprite, setLabelSprite } from './world.js';
+import { buildRx480GpuModel } from './player.js';
 
 const GEN_ACCENT = [0x76b900, 0x76b900, 0x4fd11a, 0x2f8cff, 0xa64dff, 0xffbf1a, 0x22d3ee, 0xec4899, 0xff5a18];
 const GEN_ACCENT_CSS = ['#76b900', '#76b900', '#4fd11a', '#2f8cff', '#a64dff', '#ffbf1a', '#22d3ee', '#ec4899', '#ff5a18'];
@@ -186,27 +187,15 @@ export class PCBuildStation {
     this.root.add(cpuHolo);
     this.holoMeshes.cpu = cpuHolo;
 
-    // --- 4. GPU ---
+    // --- 4. GPU (Model 3D RX 480 GPU PBR + Strip RGB Tier) ---
     const gpuGroup = new THREE.Group();
-    gpuGroup.position.set(0.0, 1.42, 0.24);
+    gpuGroup.position.set(0.0, 1.46, 0.24);
     this.root.add(gpuGroup);
-    this.gpuBodyMat = new THREE.MeshStandardMaterial({ color: 0x1d2226, roughness: 0.35, metalness: 0.55 });
-    this.gpuLedMat = new THREE.MeshStandardMaterial({ color: 0x76b900, emissive: 0x76b900, emissiveIntensity: 0.4 });
+    this.gpuLedMat = new THREE.MeshStandardMaterial({ color: 0x76b900, emissive: 0x76b900, emissiveIntensity: 0.55 });
     this.leds.push(this.gpuLedMat);
-    this._box(1.18, 0.34, 0.28, this.gpuBodyMat, 0, 0, 0, gpuGroup, false);
-    this._box(1.2, 0.06, 0.3, this.gpuLedMat, 0, 0.15, 0, gpuGroup, false);
-    // 2 kipas GPU di depan
-    for (const xOff of [-0.3, 0.3]) {
-      const f = new THREE.Group();
-      f.position.set(xOff, -0.02, 0.15);
-      gpuGroup.add(f);
-      for (let i = 0; i < 4; i++) {
-        const b = new THREE.Mesh(this.world.geo(0.06, 0.22, 0.02), this.gpuLedMat);
-        b.rotation.z = (i * Math.PI) / 4;
-        f.add(b);
-      }
-      this.fans.push(f);
-    }
+    const rxGpu = buildRx480GpuModel({ scale: 1.24, accentColor: 0x76b900 });
+    gpuGroup.add(rxGpu);
+    this._box(1.16, 0.045, 0.06, this.gpuLedMat, 0, 0.34, 0.02, gpuGroup, false);
     gpuGroup.visible = false;
     this.slotMeshes.gpu = gpuGroup;
 

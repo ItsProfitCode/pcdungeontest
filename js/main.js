@@ -9,7 +9,7 @@ import {
 import { SaveSystem, defaultSave, computeOffline } from './save.js';
 import { AudioSys } from './audio.js';
 import { UI } from './ui.js';
-import { Input, Player2Input, Player, CameraRig } from './player.js';
+import { Input, Player2Input, Player, CameraRig, SkinCatalogShowcase, buildRx480GpuModel, disposeTree } from './player.js';
 import { HubWorld, makeLabelSprite } from './world.js';
 import { CombatSys } from './combat.js';
 import { EnemyManager } from './enemies.js';
@@ -18,6 +18,7 @@ import { CyberMapWorld, SPECIAL_MAPS } from './cybermap.js';
 import { F1MuseumWorld } from './f1map.js';
 import { BinusMapWorld } from './binusmap.js';
 import { SecretRoomWorld } from './secretroom.js';
+import { FinalBossWorld } from './finalboss.js';
 
 const INTRO_LINES = [
   { title: true, html: 'STEAL A <span>PC</span>' },
@@ -70,6 +71,7 @@ class Game {
     this.f1Map = null;
     this.binusMap = null;
     this.secretRoom = null;
+    this.finalBossMap = null;
     this.himbidiUnlocked = false;
     this.player = null;
     this.camRig = null;
@@ -93,7 +95,9 @@ class Game {
     this.armorySelected = null;
     this.skinCategory = 'all';
     this.runSnapshot = null;
-    this.cutscene = null; // { type: 'nyam' | 'defeat' | 'gpu_win', t, dur, ... }
+    this.cutscene = null; // { type: 'nyam' | 'defeat' | 'gpu_win' | 'stage_reward', t, dur, ... }
+    this._rewardShowcaseMesh = null;
+    this._rewardShowcaseT = 0;
     this.transitioning = false;
     this._suppressPauseOnUnlock = false;
     this.admin = {
@@ -138,7 +142,7 @@ class Game {
 
     window.__STEALAPC_BOOTED__ = true;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 680);
+    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 920);
 
     this.ui.setLoading(0.4, this.ui.randomTip());
     this.hub = new HubWorld(this);
@@ -159,10 +163,25 @@ class Game {
       this.input.rumble(75, 0.35, 0.45);
     };
     this.player.onLand = () => this.audio.land();
+    this.player.onWaterSplash = (str) => {
+      if (this.audio.waterSplash) this.audio.waterSplash(str);
+      if (this.combat && this.hub && this.hub.waterConfig) {
+        const sp = new THREE.Vector3(this.player.pos.x, this.hub.waterConfig.seaY + 0.08, this.player.pos.z);
+        this.combat.spawnShockwave(sp, 3.2 + str * 1.4, 0x7dd3fc, 0.42);
+        this.combat.spawnBurst(sp, 0xe0faff, 16, 6.2, 0.72, 4);
+      }
+    };
+    this.player.onSwimStroke = (fast) => {
+      if (this.audio.swimStroke) this.audio.swimStroke(fast);
+      if (this.combat && this.hub && this.hub.waterConfig) {
+        const sp = new THREE.Vector3(this.player.pos.x, this.hub.waterConfig.seaY + 0.06, this.player.pos.z);
+        this.combat.spawnBurst(sp, 0xe6fbff, fast ? 6 : 3, fast ? 4.2 : 2.6, 0.48, 3);
+      }
+    };
     this.camRig = new CameraRig(this.camera);
 
     // Player 2 & Kamera kedua untuk mode Offline Co-Op Split Screen (2P)
-    this.camera2 = new THREE.PerspectiveCamera(70, (window.innerWidth * 0.5) / Math.max(1, window.innerHeight), 0.1, 680);
+    this.camera2 = new THREE.PerspectiveCamera(70, (window.innerWidth * 0.5) / Math.max(1, window.innerHeight), 0.1, 920);
     this.player2 = new Player(this.scene);
     this.player2.onJump = () => this.audio.jump();
     this.player2.onDoubleJump = () => {
@@ -174,6 +193,20 @@ class Game {
       if (this.input2) this.input2.rumble(75, 0.35, 0.45);
     };
     this.player2.onLand = () => this.audio.land();
+    this.player2.onWaterSplash = (str) => {
+      if (this.audio.waterSplash) this.audio.waterSplash(str * 0.85);
+      if (this.combat && this.hub && this.hub.waterConfig) {
+        const sp = new THREE.Vector3(this.player2.pos.x, this.hub.waterConfig.seaY + 0.08, this.player2.pos.z);
+        this.combat.spawnShockwave(sp, 3.0 + str * 1.2, 0x7dd3fc, 0.4);
+        this.combat.spawnBurst(sp, 0xe0faff, 12, 5.5, 0.65, 4);
+      }
+    };
+    this.player2.onSwimStroke = (fast) => {
+      if (this.combat && this.hub && this.hub.waterConfig) {
+        const sp = new THREE.Vector3(this.player2.pos.x, this.hub.waterConfig.seaY + 0.06, this.player2.pos.z);
+        this.combat.spawnBurst(sp, 0xe6fbff, fast ? 5 : 2, fast ? 4.0 : 2.4, 0.45, 3);
+      }
+    };
     this.player2.root.visible = false;
     this.player2.blob.visible = false;
     this.camRig2 = new CameraRig(this.camera2);
@@ -245,12 +278,13 @@ class Game {
       this.camera2.aspect = (w * 0.5) / h;
       this.camera2.updateProjectionMatrix();
     }
-    // Batasi resolusi render internal ke Full HD (1920x1080) sambil tetap mengisi 100% layar penuh tanpa terpotong!
+    // Batasi resolusi render internal + dukung Dynamic Resolution 60 FPS!
     const maxW = quality === 'low' ? 1280 : quality === 'high' ? 1600 : 1920;
     const maxH = quality === 'low' ? 720 : quality === 'high' ? 900 : 1080;
-    const baseDpr = Math.min(window.devicePixelRatio || 1, coopOn ? 1 : (quality === 'fhd' ? 1.25 : 1));
-    const scale = Math.min(1, maxW / (w * baseDpr), maxH / (h * baseDpr));
-    this.renderer.setPixelRatio(Math.max(0.65, baseDpr * scale));
+    const baseDpr = Math.min(window.devicePixelRatio || 1, 1.0);
+    const dyn = this._dynResScale || 1.0;
+    const scale = Math.min(1, maxW / (w * baseDpr), maxH / (h * baseDpr)) * dyn;
+    this.renderer.setPixelRatio(Math.max(0.55, baseDpr * scale));
     this.renderer.setSize(w, h, false);
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, w, h);
@@ -262,9 +296,12 @@ class Game {
     const w = this._lastW;
     const h = this._lastH;
     const split = !!(this.coop && this.coop.active && this.camera2 && this.state !== 'menu' && this.state !== 'intro');
-    // Update shadow map maksimal 1x per frame untuk P1 & P2 (hemat 50% shadow pass di Co-Op 2P!)
+    // Update shadow map tiap 2 frame di Hub & maks 1x/frame di Co-Op 2P (hemat 50% biaya shadow pass -> kunci 60 FPS!)
     if (this.renderer.shadowMap.enabled) {
-      this.renderer.shadowMap.needsUpdate = true;
+      this._shadowTick = (this._shadowTick || 0) + 1;
+      if (this.mode !== 'hub' || (this._shadowTick & 1) === 0) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     }
     if (split) {
       const half = Math.floor(w * 0.5);
@@ -336,7 +373,7 @@ class Game {
     const ratio = this.player2.maxHp > 0 ? this.player2.hp / this.player2.maxHp : 1;
     this.player2.maxHp = st2.maxHp;
     this.player2.hp = Math.min(st2.maxHp, Math.max(1, Math.round(st2.maxHp * ratio)));
-    this.audio.roleSelect();
+    this.audio.roleSelect(roleId);
     const r = ROLES[roleId];
     this.combat.spawnBurst(this.player2.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), r.color, 14, 6, 0.7);
     this.ui.toast(`Player 2 berganti Role: ${r.name}! (${r.skill} / ${r.skill2})`, 2800);
@@ -801,9 +838,13 @@ class Game {
         this._teardownBinusMap();
       } else if (this.mode === 'secret') {
         this._teardownSecretRoom();
+      } else if (this.mode === 'finalboss') {
+        this._teardownFinalBoss();
       }
-      if (this.hub && this.hub.isHeliRiding()) {
-        this.hub.resetHeli();
+      if (this.hub && this.hub.disengageAllDragons) this.hub.disengageAllDragons();
+      if (this.hub && (this.hub.isHeliRiding() || this.hub.isSubRiding())) {
+        if (this.hub.isHeliRiding()) this.hub.resetHeli();
+        if (this.hub.isSubRiding()) this.hub.resetSub();
         this.player.root.visible = !this.camRig.firstPerson;
         this.player.blob.visible = !this.camRig.firstPerson;
       }
@@ -837,7 +878,7 @@ class Game {
     this.ui.bindSettings((patch) => {
       Object.assign(this.data.settings, patch);
       this._applySettings(this.data.settings);
-      SaveSystem.save(this.data);
+      SaveSystem.saveSoon(this.data);
     });
   }
 
@@ -1016,6 +1057,7 @@ class Game {
 
   closeModals() {
     this.audio.click();
+    if (this.skinShowcase) this.skinShowcase.stop();
     this.ui.hide('inv-modal');
     this.ui.hide('armory-modal');
     this.ui.hide('gen-modal');
@@ -1030,6 +1072,19 @@ class Game {
     SaveSystem.save(this.data);
   }
 
+  _previewSkin3D(skinId) {
+    const sk = SKINS[skinId] || SKINS[DEFAULT_SKIN];
+    if (!sk) return;
+    if (this.ui.el['skin-preview-title']) this.ui.el['skin-preview-title'].textContent = sk.name;
+    if (this.ui.el['skin-preview-tag']) {
+      this.ui.el['skin-preview-tag'].textContent = sk.tag;
+      this.ui.el['skin-preview-tag'].style.background = sk.accent;
+    }
+    if (this.skinShowcase) {
+      this.skinShowcase.setSkin(sk.id, this.data.role, sk.accent);
+    }
+  }
+
   openSkinCatalog() {
     if (this.state !== 'playing') return;
     this.state = 'modal';
@@ -1038,8 +1093,13 @@ class Game {
     if (this.input2) this.input2.releaseAll();
     this._exitPointerLock();
     this.audio.click();
-    this._refreshSkinCatalogUI();
     this.ui.show('skin-modal');
+    if (!this.skinShowcase && this.ui.el['skin-preview-canvas']) {
+      this.skinShowcase = new SkinCatalogShowcase(this.ui.el['skin-preview-canvas']);
+    }
+    this._refreshSkinCatalogUI();
+    this._previewSkin3D(this.data.activeSkin || DEFAULT_SKIN);
+    if (this.skinShowcase) this.skinShowcase.start();
   }
 
   _refreshSkinCatalogUI() {
@@ -1056,8 +1116,10 @@ class Game {
         if (!sk) return;
         this.data.activeSkin = skinId;
         this.player.setSkin(skinId);
+        this._previewSkin3D(skinId);
         this._needsRender = true;
-        this.audio.roleSelect();
+        if (sk.category === 'repo' && this.audio.warHorn) this.audio.warHorn();
+        else this.audio.roleSelect(this.data.role);
         SaveSystem.save(this.data);
         this.combat.spawnBurst(this.player.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), parseInt(sk.accent.slice(1), 16), 16, 6.5, 0.7);
         this.ui.toast(`Skin aktif: ${sk.name}!`);
@@ -1069,7 +1131,7 @@ class Game {
         const cur = this.data.crystals || 0;
         if (cur < sk.cost) {
           this.audio.error();
-          this.ui.toast('Kristal Skin belum cukup! Selesaikan Raid untuk mendapat +1 Kristal.');
+          this.ui.toast('Kristal Skin belum cukup! Selesaikan Raid atau kunjungi Altar Pulau Naga untuk mendapat +1 Kristal.');
           return;
         }
         this.data.crystals = cur - sk.cost;
@@ -1077,19 +1139,22 @@ class Game {
         if (!this.data.unlockedSkins.includes(skinId)) this.data.unlockedSkins.push(skinId);
         this.data.activeSkin = skinId;
         this.player.setSkin(skinId);
+        this._previewSkin3D(skinId);
         this._needsRender = true;
-        this.audio.powerOn();
+        if (this.audio.warHorn) this.audio.warHorn();
+        else this.audio.powerOn();
         SaveSystem.save(this.data);
         this.combat.spawnBurst(this.player.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), parseInt(sk.accent.slice(1), 16), 24, 8, 0.9);
         this.ui.popup({
-          kicker: 'SKIN BARU TERBUKA!',
+          kicker: 'SKIN HIGH-POLY TERBUKA!',
           title: sk.name,
-          sub: `${sk.tag} • Langsung terpasang pada karaktermu!`,
+          sub: `${sk.tag} • Langsung terpasang pada Ksatria High-Poly kamu!`,
           color: sk.accent,
           big: true
         });
         this._refreshSkinCatalogUI();
-      }
+      },
+      (skinId) => this._previewSkin3D(skinId)
     );
   }
 
@@ -1326,7 +1391,7 @@ class Game {
 
     // Jika sudah terbuka & sedang bermain di Hub / Ruang Rahasia: bisa langsung masuk/keluar cepat!
     if (this.state === 'playing' && !this.transitioning) {
-      if (this.mode === 'hub' && !(this.hub && (this.hub.isLiftRiding() || this.hub.isHeliRiding()))) {
+      if (this.mode === 'hub' && !(this.hub && (this.hub.isLiftRiding() || this.hub.isHeliRiding() || this.hub.isSubRiding()))) {
         this.enterSecretRoom();
       } else if (this.mode === 'secret') {
         this.exitSecretRoom();
@@ -1365,7 +1430,7 @@ class Game {
       this.canvas.classList.remove('free-aim-cursor');
     }
     this._recalcPlayerHp();
-    this.audio.roleSelect();
+    this.audio.roleSelect(roleId);
     this.hub.refresh(this.data);
     SaveSystem.save(this.data);
     const r = ROLES[roleId];
@@ -1504,6 +1569,7 @@ class Game {
 
     await this.ui.fadeTo(1, 350);
 
+    if (this.hub && this.hub.disengageAllDragons) this.hub.disengageAllDragons();
     this.hub.group.visible = false;
     this.combat.clearAll();
     this.enemies.clearAll();
@@ -1543,6 +1609,7 @@ class Game {
     this.enemies.clearAll();
     this.mode = 'hub';
     this.hub.group.visible = true;
+    this.hub.portalCooldown = 1.4;
     this.hub.applyAtmosphere(this.scene);
     this.hub.refresh(this.data);
     const st = computeStats(this.data);
@@ -1579,6 +1646,7 @@ class Game {
 
     await this.ui.fadeTo(1, 350);
 
+    if (this.hub && this.hub.disengageAllDragons) this.hub.disengageAllDragons();
     this.hub.group.visible = false;
     this.combat.clearAll();
     this.enemies.clearAll();
@@ -1618,6 +1686,7 @@ class Game {
     this.enemies.clearAll();
     this.mode = 'hub';
     this.hub.group.visible = true;
+    this.hub.portalCooldown = 1.4;
     this.hub.applyAtmosphere(this.scene);
     this.hub.refresh(this.data);
     const st = computeStats(this.data);
@@ -1662,6 +1731,7 @@ class Game {
 
     await this.ui.fadeTo(1, 350);
 
+    if (this.hub && this.hub.disengageAllDragons) this.hub.disengageAllDragons();
     this.hub.group.visible = false;
     this.combat.clearAll();
     this.enemies.clearAll();
@@ -1701,6 +1771,7 @@ class Game {
     this.enemies.clearAll();
     this.mode = 'hub';
     this.hub.group.visible = true;
+    this.hub.portalCooldown = 1.4;
     this.hub.applyAtmosphere(this.scene);
     this.hub.refresh(this.data);
     this.hub.setLiftFloor(true);
@@ -1740,6 +1811,7 @@ class Game {
 
     await this.ui.fadeTo(1, 350);
 
+    if (this.hub && this.hub.disengageAllDragons) this.hub.disengageAllDragons();
     this.hub.group.visible = false;
     this.combat.clearAll();
     this.enemies.clearAll();
@@ -1779,6 +1851,7 @@ class Game {
     this.enemies.clearAll();
     this.mode = 'hub';
     this.hub.group.visible = true;
+    this.hub.portalCooldown = 1.4;
     this.hub.applyAtmosphere(this.scene);
     this.hub.refresh(this.data);
     const st = computeStats(this.data);
@@ -1805,6 +1878,87 @@ class Game {
     this.ui.toast('Kembali ke permukaan Binusian Lab!');
   }
 
+  // ===================== ARENA FINAL BOSS RAGNAROK (MALAKOR • DEWA KEHAMPAAN) =====================
+  async enterFinalBoss(returnHubPos, islandName = 'Pulau Luar') {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    this.audio.portal();
+    if (this.audio.warHorn) this.audio.warHorn(0.08);
+    this.ui.setPrompt(null);
+    if (this.coop.active) this.ui.setP2Prompt(null);
+    this.ui.hideBubble();
+    this.dialog.open = false;
+
+    await this.ui.fadeTo(1, 380);
+
+    if (this.hub && this.hub.disengageAllDragons) this.hub.disengageAllDragons();
+    this.hub.group.visible = false;
+    this.combat.clearAll();
+    this.enemies.clearAll();
+    this.finalBossMap = new FinalBossWorld(this, this.data.activeGen, returnHubPos);
+    this.scene.add(this.finalBossMap.group);
+    this.finalBossMap.applyAtmosphere(this.scene);
+    this.mode = 'finalboss';
+
+    const st = computeStats(this.data);
+    this.player.maxHp = st.maxHp;
+    this.player.hp = st.maxHp;
+    this.player.carrying = false;
+    this.player.reset(this.finalBossMap.spawn, this.finalBossMap.spawnYaw);
+    this.combat.resetForRole(this.data.role);
+    this.camRig.snapBehind(this.finalBossMap.spawnYaw, 0.22);
+    this._syncPlayer2At(this.finalBossMap.spawn, this.finalBossMap.spawnYaw);
+    this.audio.setMusic('boss');
+    this.ui.setObjective('FINAL BOSS RAGNAROK — Kalahkan MALAKOR (4 Fase)! Hindari meteor, berlindung di balik Pilar Obsidian dari sinar laser, & LOMPAT [Spasi] melewati cincin merah!');
+
+    await this.ui.fadeTo(0, 380);
+    this.transitioning = false;
+    this.ui.popup({
+      kicker: `PORTAL FINAL BOSS RAKSASA (${islandName.toUpperCase()})`,
+      title: 'MALAKOR \u2022 DEWA KEHAMPAAN RAGNAROK',
+      sub: '4 Fase Ekstrem \u2022 Hanya 2 Nyawa \u2022 Hadiah: 2 Gear Legendaris + 3 \uD83D\uDC8E Kristal + CUDA Raksasa!',
+      color: '#ff1e2e',
+      big: true
+    });
+  }
+
+  _teardownFinalBoss() {
+    const ret = (this.finalBossMap && this.finalBossMap.returnHubPos) || [75.0, 0.28, -113.5];
+    if (this.finalBossMap) {
+      this.finalBossMap.dispose(this.scene);
+      this.finalBossMap = null;
+    }
+    this.ui.hideBossBar();
+    this.combat.clearAll();
+    this.enemies.clearAll();
+    this.mode = 'hub';
+    this.hub.group.visible = true;
+    this.hub.portalCooldown = 1.8;
+    this.hub.applyAtmosphere(this.scene);
+    this.hub.refresh(this.data);
+    const st = computeStats(this.data);
+    this.player.maxHp = st.maxHp;
+    this.player.hp = st.maxHp;
+    this.player.carrying = this.data.pending.length > 0;
+    this.player.reset(new THREE.Vector3(ret[0], ret[1], ret[2]), 0);
+    this.camRig.snapBehind(0, 0.22);
+    this._syncPlayer2At(this.player.pos, 0);
+    this.audio.setMusic('hub');
+    this._updateObjective();
+  }
+
+  async exitFinalBoss() {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    this.audio.portal();
+    await this.ui.fadeTo(1, 350);
+    this._teardownFinalBoss();
+    SaveSystem.save(this.data);
+    await this.ui.fadeTo(0, 350);
+    this.transitioning = false;
+    this.state = 'playing';
+  }
+
   // ===================== DUNGEON FLOW =====================
   async enterStage(stageId) {
     if (this.transitioning) return;
@@ -1826,6 +1980,7 @@ class Game {
       invIds: new Set(this.data.inventory.map((it) => it.id))
     };
 
+    if (this.hub && this.hub.disengageAllDragons) this.hub.disengageAllDragons();
     this.hub.group.visible = false;
     this.combat.clearAll();
     this.enemies.clearAll();
@@ -1855,7 +2010,68 @@ class Game {
     }
   }
 
+  async enterDifficultyDungeon(difficulty, islandName = 'Pulau Besar', returnPos = null) {
+    if (this.transitioning) return;
+    const isExt = difficulty === 'extreme';
+    this.transitioning = true;
+    this.audio.portal();
+    this.ui.setPrompt(null);
+    this.ui.hideBubble();
+    this.dialog.open = false;
+
+    await this.ui.fadeTo(1, 380);
+
+    this.runSnapshot = {
+      scrap: this.data.scrap,
+      invIds: new Set(this.data.inventory.map((it) => it.id))
+    };
+
+    if (this.hub && this.hub.disengageAllDragons) this.hub.disengageAllDragons();
+    this.hub.group.visible = false;
+    this.combat.clearAll();
+    this.enemies.clearAll();
+    this.dungeon = new DungeonWorld(this, MAX_STAGE, this.data.activeGen, difficulty, returnPos);
+    this.scene.add(this.dungeon.group);
+    this.dungeon.applyAtmosphere(this.scene);
+    this.mode = 'dungeon';
+    this.data.stats.runs++;
+
+    const st = computeStats(this.data);
+    this.player.maxHp = st.maxHp;
+    this.player.hp = st.maxHp;
+    this.player.carrying = false;
+    this.player.reset(this.dungeon.spawn, this.dungeon.spawnYaw);
+    this.combat.resetForRole(this.data.role);
+    this.camRig.snapBehind(this.dungeon.spawnYaw, 0.22);
+    this._syncPlayer2At(this.dungeon.spawn, this.dungeon.spawnYaw);
+    this.audio.setMusic('boss');
+
+    await this.ui.fadeTo(0, 380);
+    this.transitioning = false;
+    this.ui.popup({
+      kicker: `PORTAL ${isExt ? 'MODE EXTREME' : 'MODE HARDCORE'} (${islandName.toUpperCase()})`,
+      title: isExt ? 'DUNGEON MODE EXTREME \u2022 1 NYAWA!' : 'DUNGEON MODE HARDCORE \u2022 1 NYAWA!',
+      sub: isExt
+        ? 'Musuh 3x HP & Mini-Boss di tiap ruangan! Hadiah: +4 \uD83D\uDC8E + 2 Gear Legendaris OC + GPU Flagship!'
+        : 'Musuh 2x lebih ganas tanpa respawn! Hadiah: +2 \uD83D\uDC8E + 3.000x CUDA + 2 Gear Epic/Legendaris!',
+      color: isExt ? '#c084fc' : '#ff3355',
+      big: true,
+      ms: 4200
+    });
+  }
+
+  _clearRewardShowcase() {
+    if (this._rewardShowcaseMesh) {
+      if (this._rewardShowcaseMesh.parent) this._rewardShowcaseMesh.parent.remove(this._rewardShowcaseMesh);
+      disposeTree(this._rewardShowcaseMesh);
+      this._rewardShowcaseMesh = null;
+      this._rewardShowcaseT = 0;
+    }
+  }
+
   _teardownDungeon() {
+    this._clearRewardShowcase();
+    const retHub = (this.dungeon && this.dungeon.returnHubPos) || null;
     if (this.dungeon) {
       this.dungeon.dispose(this.scene);
       this.dungeon = null;
@@ -1864,15 +2080,18 @@ class Game {
     this.enemies.clearAll();
     this.mode = 'hub';
     this.hub.group.visible = true;
+    this.hub.portalCooldown = retHub ? 2.0 : 1.4;
     this.hub.applyAtmosphere(this.scene);
     this.hub.refresh(this.data);
     const st = computeStats(this.data);
     this.player.maxHp = st.maxHp;
     this.player.hp = st.maxHp;
     this.player.carrying = this.data.pending.length > 0;
-    this.player.reset(this.hub.spawn, this.hub.spawnYaw);
-    this.camRig.snapBehind(this.hub.spawnYaw, 0.22);
-    this._syncPlayer2At(this.hub.spawn, this.hub.spawnYaw);
+    const spawnPos = retHub ? new THREE.Vector3(retHub[0], retHub[1], retHub[2]) : this.hub.spawn;
+    const spawnYaw = retHub ? 0 : this.hub.spawnYaw;
+    this.player.reset(spawnPos, spawnYaw);
+    this.camRig.snapBehind(spawnYaw, 0.22);
+    this._syncPlayer2At(spawnPos, spawnYaw);
     this.audio.setMusic('hub');
     this._updateObjective();
   }
@@ -1889,12 +2108,9 @@ class Game {
     this._checkGen1Ending();
   }
 
-  onDungeonBossCleared(stageId, gen) {
+  onDungeonBossCleared(stageId, gen, bossPos = null) {
     this.audio.victory();
     const heliWasUnlocked = this.hub ? this.hub.isHeliUnlocked(this.data) : false;
-    this.data.cleared[gen] = Math.max(this.data.cleared[gen] || 0, stageId);
-    this.data.stats.componentsFound++;
-    this.awardSkinCrystal(1);
     const heliJustUnlocked = stageId === 1 && !heliWasUnlocked;
     this.ui.toast(
       heliJustUnlocked
@@ -1902,6 +2118,41 @@ class Game {
         : `${STAGES[stageId].winLore} (+1 \uD83D\uDC8E Kristal Skin!)`,
       5000
     );
+
+    // Tampilkan hadiah komponen PC 3D (model RX 480 GPU PBR) berputar dramatis saat menyelesaikan dungeon!
+    this._clearRewardShowcase();
+    const stColor = (STAGES[stageId] && STAGES[stageId].color) || 0x76b900;
+    const p = bossPos
+      ? new THREE.Vector3(bossPos.x, 2.1, bossPos.z)
+      : new THREE.Vector3(this.player.pos.x, 2.1, this.player.pos.z - 2.4);
+
+    const gpuMesh = buildRx480GpuModel({ scale: 2.35, accentColor: stColor, withPedestal: true });
+    gpuMesh.position.copy(p);
+    this.scene.add(gpuMesh);
+    this._rewardShowcaseMesh = gpuMesh;
+    this._rewardShowcaseT = 0;
+
+    this.combat.spawnShockwave(new THREE.Vector3(p.x, 0.15, p.z), 8.5, stColor, 0.55);
+    this.combat.spawnBurst(p, stColor, 28, 9, 1.0, 6);
+
+    this.state = 'cutscene';
+    this.input.releaseAll();
+    this.cutscene = {
+      type: 'stage_reward',
+      t: 0,
+      dur: 2.2,
+      gpuMesh,
+      baseY: p.y,
+      accentColor: stColor,
+      stageId,
+      gen
+    };
+  }
+
+  _finishStageBossClear(stageId, gen) {
+    this.data.cleared[gen] = Math.max(this.data.cleared[gen] || 0, stageId);
+    this.data.stats.componentsFound++;
+    this.awardSkinCrystal(1);
 
     const finishWithComponent = (slot, brand) => {
       const comp = slot === 'cpu' ? { slot, gen, brand } : { slot, gen };
@@ -1965,29 +2216,90 @@ class Game {
 
   onJensenDefeatedCutscene(bossPos) {
     this.audio.victory();
-    this.ui.toast(STAGES[MAX_STAGE].winLore, 4500);
+    const diff = (this.dungeon && this.dungeon.difficulty) || 'normal';
+    const accent = diff === 'extreme' ? 0xc026d3 : (diff === 'hardcore' ? 0xff2244 : 0x76b900);
+    const winMsg = diff === 'extreme'
+      ? 'MODE EXTREME DITAKLUKKAN! Kamu adalah Builder Legendaris sejati!'
+      : diff === 'hardcore'
+        ? 'MODE HARDCORE DITAKLUKKAN! Tanpa tumbang sekali pun!'
+        : STAGES[MAX_STAGE].winLore;
+    this.ui.toast(winMsg, 4500);
     this.state = 'cutscene';
     this.input.releaseAll();
 
-    const gpuMesh = new THREE.Group();
-    gpuMesh.position.set(bossPos.x, 2.0, bossPos.z);
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(2.0, 0.7, 0.5),
-      new THREE.MeshStandardMaterial({ color: 0x1a2024, roughness: 0.3, metalness: 0.6 })
-    );
-    const strip = new THREE.Mesh(
-      new THREE.BoxGeometry(2.05, 0.14, 0.54),
-      new THREE.MeshBasicMaterial({ color: 0x76b900 })
-    );
-    strip.position.y = 0.25;
-    gpuMesh.add(body, strip);
+    this._clearRewardShowcase();
+    const gpuMesh = buildRx480GpuModel({ scale: 2.65, accentColor: accent, withPedestal: true });
+    gpuMesh.position.set(bossPos.x, 2.2, bossPos.z);
     this.scene.add(gpuMesh);
+    this._rewardShowcaseMesh = gpuMesh;
+    this._rewardShowcaseT = 0;
 
-    this.cutscene = { type: 'gpu_win', t: 0, dur: 2.3, gpuMesh };
+    this.combat.spawnShockwave(new THREE.Vector3(bossPos.x, 0.15, bossPos.z), 10.0, accent, 0.6);
+    this.combat.spawnBurst(gpuMesh.position, accent, 36, 10, 1.15, 7);
+
+    this.cutscene = { type: 'gpu_win', t: 0, dur: 2.5, gpuMesh, baseY: 2.2, accentColor: accent };
   }
 
   _finishJensenVictory() {
     const gen = this.dungeon.gen;
+    const diff = this.dungeon.difficulty || 'normal';
+
+    if (diff === 'hardcore' || diff === 'extreme') {
+      const isExt = diff === 'extreme';
+      const crystals = isExt ? 4 : 2;
+      const cudaGain = (isExt ? 6000 : 3000) * gen;
+      const scrapGain = (isExt ? 1600 : 800) * gen;
+      this.data.cuda += cudaGain;
+      this.data.scrap += scrapGain;
+      this.data.stats.componentsFound++;
+      this.awardSkinCrystal(crystals);
+
+      const drops = [];
+      for (let i = 0; i < 2; i++) {
+        if (this.data.inventory.length < 24) {
+          const minR = (isExt || i === 0) ? 'legendary' : 'epic';
+          const it = generateEquipment(Math.min(MAX_GEN, gen + (isExt ? 1 : 0)), minR, this.data.nextItemId++);
+          if (isExt) {
+            it.name = `${it.name} [EXTREME OC]`;
+            for (const k of Object.keys(it.stats)) it.stats[k] = Math.round(it.stats[k] * 1.2);
+          }
+          this.data.inventory.push(it);
+          drops.push(`${RARITIES[it.rarity].name} ${it.name}`);
+        }
+      }
+
+      // Bonus Komponen GPU Flagship untuk pemenang Mode Extreme!
+      let gpuNote = '';
+      if (isExt) {
+        const strongGpuGen = Math.min(MAX_GEN, Math.max(5, gen + 2));
+        const activeRig = this.data.rigs && this.data.rigs[gen];
+        if (activeRig && (!activeRig.gpu || activeRig.gpu.gen < strongGpuGen)) {
+          activeRig.gpu = { slot: 'gpu', gen: strongGpuGen };
+          gpuNote = ` + GPU ${GENS[strongGpuGen].gpu} (Gen ${strongGpuGen})`;
+        } else {
+          const extraCuda = 2500 * gen;
+          this.data.cuda += extraCuda;
+          gpuNote = ` + ${formatNum(extraCuda)} Bonus GPU CUDA`;
+        }
+      }
+      SaveSystem.save(this.data);
+
+      this.state = 'modal';
+      this._exitPointerLock();
+      this.ui.showStageClear({
+        stageId: isExt ? 'EXTREME' : 'HARDCORE',
+        stageName: isExt ? 'MODE EXTREME CLEAR!' : 'MODE HARDCORE CLEAR!',
+        titleOverride: `${isExt ? 'MODE EXTREME' : 'MODE HARDCORE'} CLEAR! (Gen ${gen})`,
+        gen,
+        time: this.dungeon.elapsed,
+        kills: this.dungeon.kills,
+        scrap: this.dungeon.runScrap + scrapGain,
+        items: this.dungeon.runItems.length + drops.length,
+        componentText: `+${crystals} \uD83D\uDC8E Kristal Skin + ${formatNum(cudaGain)} CUDA${gpuNote}` + (drops.length ? ` + ${drops.join(' & ')}` : '')
+      }, () => this.returnToHub());
+      return;
+    }
+
     this.data.cleared[gen] = MAX_STAGE;
     if (gen < MAX_GEN && this.data.genUnlocked <= gen) {
       this.data.genUnlocked = gen + 1;
@@ -2080,6 +2392,37 @@ class Game {
       this.ui.toast('Respawn di Kampus BINUS University!');
       return;
     }
+    if (this.mode === 'finalboss' && this.finalBossMap) {
+      this.finalBossMap.lives--;
+      if (this.finalBossMap.lives > 0) {
+        const sp = this.finalBossMap.spawn;
+        this.player.reset(sp, this.finalBossMap.spawnYaw);
+        this.player.invulnT = 2.2;
+        this.camRig.snapBehind(this.finalBossMap.spawnYaw, 0.22);
+        this._syncPlayer2At(sp, this.finalBossMap.spawnYaw);
+        if (this.coop.active && this.player2) this.player2.invulnT = 2.2;
+        this.state = 'playing';
+        this.ui.toast(`Bangkit kembali di Koloseum Ragnarok! Sisa nyawa: ${this.finalBossMap.lives}`, 2600);
+      } else {
+        SaveSystem.save(this.data);
+        this.state = 'modal';
+        this._exitPointerLock();
+        this.ui.showGameOver(() => this.exitFinalBoss());
+      }
+      return;
+    }
+    if (this.mode === 'hub' && this.hub) {
+      if (this.hub.disengageAllDragons) this.hub.disengageAllDragons();
+      this.player.reset(this.hub.spawn, this.hub.spawnYaw);
+      this.player.invulnT = 2.0;
+      this.camRig.snapBehind(this.hub.spawnYaw, 0.22);
+      this._syncPlayer2At(this.hub.spawn, this.hub.spawnYaw);
+      if (this.coop.active && this.player2) this.player2.invulnT = 2.0;
+      this.audio.setMusic('hub');
+      this.state = 'playing';
+      this.ui.toast('Kamu tumbang di Arena Boss Pulau! Bangkit kembali di Binusian Lab!', 3000);
+      return;
+    }
     if (this.mode !== 'dungeon' || !this.dungeon) {
       this.state = 'playing';
       return;
@@ -2136,7 +2479,7 @@ class Game {
   }
 
   _updateObjective() {
-    if (this.mode === 'dungeon') return;
+    if (this.mode === 'dungeon' || this.mode === 'finalboss') return;
     if (this.data.pending.length > 0) {
       const p = this.data.pending[0];
       this.ui.setObjective(`Pasang ${componentName(p.slot, p.gen, p.brand)} di Stasiun PC #${p.gen}.`);
@@ -2223,6 +2566,19 @@ class Game {
       if (this.input.wasPressed('KeyI') && this.ui.isVisible('inv-modal')) this.closeModals();
       else if (this.input.wasPressed('KeyK') && this.ui.isVisible('skin-modal')) this.closeModals();
       else if ((this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB')) && (this.ui.isVisible('inv-modal') || this.ui.isVisible('armory-modal') || this.ui.isVisible('gen-modal') || this.ui.isVisible('skin-modal'))) this.closeModals();
+      if (this._rewardShowcaseMesh) {
+        this._rewardShowcaseT += dt;
+        const m = this._rewardShowcaseMesh;
+        if (m.userData.gpuSpin) {
+          m.userData.gpuSpin.rotation.y += dt * 1.85;
+          m.userData.gpuSpin.position.y = Math.sin(this._rewardShowcaseT * 3.0) * 0.14;
+        } else {
+          m.rotation.y += dt * 1.85;
+        }
+        if (m.userData.ringA) m.userData.ringA.rotation.z += dt * 1.3;
+        if (m.userData.ringB) m.userData.ringB.rotation.z -= dt * 2.0;
+        this._needsRender = true;
+      }
       if (this._needsRender) this._renderFrame();
       this.input.endFrame();
       if (this.input2) this.input2.endFrame();
@@ -2239,6 +2595,23 @@ class Game {
 
     if (this.state === 'playing') {
       this._updatePlaying(dt);
+      // Adaptive 60 FPS Dynamic Resolution Scaler (otomatis jaga 60 FPS di GPU apapun!)
+      if (dt > 0.001 && dt < 0.1) {
+        const curFps = 1 / dt;
+        this._fpsEma = this._fpsEma ? (this._fpsEma * 0.92 + curFps * 0.08) : 60;
+        this._dynTimer = (this._dynTimer || 0) + dt;
+        if (this._dynTimer >= 1.2) {
+          this._dynTimer = 0;
+          const prev = this._dynResScale || 1.0;
+          let next = prev;
+          if (this._fpsEma < 52 && prev > 0.6) next = Math.max(0.6, +(prev - 0.1).toFixed(2));
+          else if (this._fpsEma > 58 && prev < 1.0) next = Math.min(1.0, +(prev + 0.05).toFixed(2));
+          if (next !== prev) {
+            this._dynResScale = next;
+            this._applyViewportResolution(this.data.settings.quality);
+          }
+        }
+      }
     }
 
     this._renderFrame();
@@ -2294,21 +2667,37 @@ class Game {
       return;
     }
 
-    if (cs.type === 'gpu_win') {
-      cs.gpuMesh.rotation.y += dt * 3.5;
-      cs.gpuMesh.position.y = 2.0 + Math.sin(cs.t * 5) * 0.35 + f * 1.2;
+    if (cs.type === 'gpu_win' || cs.type === 'stage_reward') {
+      const m = cs.gpuMesh;
+      if (m.userData.gpuSpin) {
+        m.userData.gpuSpin.rotation.y += dt * 2.6;
+        m.userData.gpuSpin.rotation.x = Math.sin(cs.t * 2.4) * 0.12;
+      } else {
+        m.rotation.y += dt * 2.6;
+      }
+      if (m.userData.ringA) m.userData.ringA.rotation.z += dt * 1.8;
+      if (m.userData.ringB) m.userData.ringB.rotation.z -= dt * 2.6;
+      const baseY = cs.baseY !== undefined ? cs.baseY : 2.1;
+      m.position.y = baseY + Math.sin(cs.t * 4.5) * 0.22 + f * 0.75;
+      if (Math.random() < 0.25) {
+        this.combat.spawnBurst(m.position, cs.accentColor || 0x76b900, 1, 3.2, 0.55, 4);
+      }
       this.combat.update(dt, [], []);
-      const p = cs.gpuMesh.position;
-      this.camera.position.set(p.x + Math.sin(cs.t * 1.4) * 5, p.y + 1.4, p.z + Math.cos(cs.t * 1.4) * 5);
+      const p = m.position;
+      const orbitR = cs.type === 'gpu_win' ? 4.3 : 3.9;
+      this.camera.position.set(
+        p.x + Math.sin(cs.t * 1.45) * orbitR,
+        p.y + 0.85,
+        p.z + Math.cos(cs.t * 1.45) * orbitR
+      );
       this.camera.lookAt(p);
       if (cs.t >= cs.dur) {
-        this.scene.remove(cs.gpuMesh);
-        cs.gpuMesh.traverse((o) => {
-          if (o.geometry) o.geometry.dispose();
-          if (o.material) o.material.dispose();
-        });
         this.cutscene = null;
-        this._finishJensenVictory();
+        if (cs.type === 'gpu_win') {
+          this._finishJensenVictory();
+        } else {
+          this._finishStageBossClear(cs.stageId, cs.gen);
+        }
       }
     }
   }
@@ -2331,10 +2720,10 @@ class Game {
     if (inp.wasPressed('Digit1')) this._useConsumable(1);
     if (inp.wasPressed('Digit2')) this._useConsumable(2);
 
-    const heliDrivingEarly = this.mode === 'hub' && this.hub && this.hub.isHeliRiding();
-    const freeAim = isFreeAimRole(this.data.role) && !heliDrivingEarly;
+    const vehDrivingEarly = this.mode === 'hub' && this.hub && (this.hub.isHeliRiding() || this.hub.isSubRiding());
+    const freeAim = isFreeAimRole(this.data.role) && !vehDrivingEarly;
     const usingPad = inp.activeDevice !== 'kbm';
-    if (!heliDrivingEarly && inp.wasPressed('KeyC')) {
+    if (!vehDrivingEarly && inp.wasPressed('KeyC')) {
       if (inp.locked) this._exitPointerLock(true);
       else this._requestPointerLock();
     }
@@ -2415,6 +2804,7 @@ class Game {
     const f1Driving = this.mode === 'f1' && this.f1Map && this.f1Map.running;
     const liftRiding = this.mode === 'hub' && this.hub.isLiftRiding();
     const heliRiding = this.mode === 'hub' && this.hub.isHeliRiding();
+    const subRiding = this.mode === 'hub' && this.hub.isSubRiding();
     const colliders = this.mode === 'dungeon' && this.dungeon
       ? this.dungeon.colliders
       : this.mode === 'cyber' && this.cyberMap
@@ -2425,12 +2815,18 @@ class Game {
             ? this.binusMap.colliders
             : this.mode === 'secret' && this.secretRoom
               ? this.secretRoom.colliders
-              : this.hub.colliders;
+              : this.mode === 'finalboss' && this.finalBossMap
+                ? this.finalBossMap.colliders
+                : this.hub.colliders;
     const targets = this.mode === 'dungeon' && this.dungeon
       ? this.dungeon.getAllTargets()
-      : (this.mode === 'cyber' || this.mode === 'binus')
-        ? this.enemies.getActive()
-        : [];
+      : this.mode === 'finalboss' && this.finalBossMap
+        ? this.finalBossMap.getAllTargets()
+        : (this.mode === 'cyber' || this.mode === 'binus')
+          ? this.enemies.getActive()
+          : (this.mode === 'hub' && this.hub && this.hub.getOpenWorldTargets)
+            ? this.hub.getOpenWorldTargets()
+            : [];
 
     if (f1Driving) {
       // Sedang mengemudikan Mobil F1 di F1 Temple Run (mendukung Solo & Co-Op Split Screen 2P!)
@@ -2447,8 +2843,8 @@ class Game {
         this.coop.active ? this.camera2 : null
       );
       this.combat.update(dt, [], []);
-    } else if (liftRiding || heliRiding) {
-      // Sedang naik/turun Lift Kaca Panorama atau mengendarai Helikopter 3D!
+    } else if (liftRiding || heliRiding || subRiding) {
+      // Sedang naik/turun Lift Kaca Panorama, mengendarai Helikopter 3D, atau mengemudikan Kapal Selam Nitro!
       this.ui.setPrompt(null);
       if (this.coop.active) {
         this.ui.setP2Prompt(null);
@@ -2464,18 +2860,21 @@ class Game {
       }
       this.hub.update(dt, this);
       const stillHeli = this.hub.isHeliRiding();
+      const stillSub = this.hub.isSubRiding();
+      const stillVeh = stillHeli || stillSub;
+      const vehDist = stillSub ? 17.5 : 16.5;
       const prevDist = this.camRig.targetDist;
-      if (stillHeli) this.camRig.targetDist = Math.max(prevDist, 16.5);
+      if (stillVeh) this.camRig.targetDist = Math.max(prevDist, vehDist);
       this.camRig.update(dt, this.player, [], false);
-      if (stillHeli) this.camRig.targetDist = prevDist;
+      if (stillVeh) this.camRig.targetDist = prevDist;
       if (this.coop.active && this.camRig2 && this.player2) {
         const prevD2 = this.camRig2.targetDist;
-        if (stillHeli) this.camRig2.targetDist = Math.max(prevD2, 16.5);
+        if (stillVeh) this.camRig2.targetDist = Math.max(prevD2, vehDist);
         this.camRig2.update(dt, this.player2, [], false);
-        if (stillHeli) this.camRig2.targetDist = prevD2;
+        if (stillVeh) this.camRig2.targetDist = prevD2;
       }
       // Pastikan player & label P1/P2 tetap 100% tersembunyi di dalam kokpit setelah CameraRig.update()!
-      if (stillHeli) this.hub._setPassengersHidden(true);
+      if (stillVeh) this.hub._setPassengersHidden(true);
       this.combat.update(dt, [], []);
     } else {
       // Hitung titik bidik 3D di bawah crosshair sebelum menembak/melempar
@@ -2483,7 +2882,8 @@ class Game {
 
       if (!this.player.isDefeated) {
         const wantAttack = (inp.mouseDown && !this._adminHovered) || inp.gpAttack;
-        if (wantAttack && (freeAim || inp.gpAttack || this.input.locked || this.mode === 'dungeon' || this.mode === 'cyber' || this.mode === 'binus')) {
+        const hubDragonActive = this.mode === 'hub' && this.hub && this.hub.hasActiveDragonFight && this.hub.hasActiveDragonFight();
+        if (wantAttack && (freeAim || inp.gpAttack || this.input.locked || this.mode === 'dungeon' || this.mode === 'cyber' || this.mode === 'binus' || this.mode === 'finalboss' || hubDragonActive)) {
           this.combat.tryAttack(targets);
         }
         if (inp.wasPressed('KeyQ')) {
@@ -2503,6 +2903,7 @@ class Game {
         if (adx * adx + adz * adz > 0.04) aimYaw = Math.atan2(adx, adz);
       }
       const faceCam = this.camRig.firstPerson;
+      const hubWater = this.mode === 'hub' && this.hub ? this.hub.waterConfig : null;
       this.player.update(dt, inp, this.camRig.yaw, colliders, {
         stats,
         canMove: !this.player.isDefeated,
@@ -2510,7 +2911,8 @@ class Game {
         aimYaw,
         speedMul: this.admin.speed ? 2.2 : 1,
         flyMode: this.admin.fly,
-        flySpeed: this.admin.flySpeed
+        flySpeed: this.admin.flySpeed,
+        water: hubWater
       });
       if (this.admin.fly && !this.player.isDefeated && Math.random() < 0.45) {
         this._tmpVec.set(this.player.pos.x, this.player.pos.y + 0.15, this.player.pos.z);
@@ -2547,7 +2949,8 @@ class Game {
           faceCamera: this.camRig2.firstPerson,
           speedMul: this.admin.speed ? 2.2 : 1,
           flyMode: this.admin.fly,
-          flySpeed: this.admin.flySpeed
+          flySpeed: this.admin.flySpeed,
+          water: hubWater
         });
         this.camRig2.update(dt, this.player2, colliders, this.player2.sprinting);
       }
@@ -2655,6 +3058,11 @@ class Game {
           this.ui.setP2Prompt(inter2 ? inter2.label() : null, this.input2.activeDevice);
           if (inter2 && this.input2.wasPressed('KeyE')) inter2.action();
         } else if (this.coop.active) this.ui.setP2Prompt(null);
+      } else if (this.mode === 'finalboss' && this.finalBossMap) {
+        this.finalBossMap.update(dt);
+        this.enemies.update(dt, colliders);
+        this.ui.setPrompt(null);
+        if (this.coop.active) this.ui.setP2Prompt(null);
       }
 
       this.combat.update(dt, targets, colliders);
@@ -2736,6 +3144,7 @@ class Game {
     if (this.admin.god) buffs.push('GOD MODE');
     if (this.admin.noCd) buffs.push('NO CD');
     if (this.admin.dmg10x) buffs.push('DMG 10x');
+    if (this.player.inWater) buffs.push('BERENANG \u2022 [Shift] Cepat \u2022 [Spasi] Lompat Naik');
     if (this.player.speedBuffT > 0) buffs.push(`Kecepatan +30% (${Math.ceil(this.player.speedBuffT)}s)`);
     if (this.combat.shieldWallT > 0) buffs.push(`Thunder Armor -70% DMG (${Math.ceil(this.combat.shieldWallT)}s)`);
     const ammoText = this.data.role === 'marksman'
@@ -2743,7 +3152,9 @@ class Game {
       : '';
     const livesText = this.mode === 'dungeon' && this.dungeon
       ? 'NYAWA: ' + '\u2665 '.repeat(Math.max(0, this.dungeon.lives)).trim()
-      : '';
+      : this.mode === 'finalboss' && this.finalBossMap
+        ? 'NYAWA: ' + '\u2665 '.repeat(Math.max(0, this.finalBossMap.lives)).trim()
+        : '';
 
     // Cache hasil format angka (hanya format ulang jika integer berubah!)
     const fc = this._fmtCache;
@@ -2776,13 +3187,13 @@ class Game {
     hs.energy = this.data.consumables.energy;
     hs.buffText = buffs.length > 0 ? buffs.join(' \u2022 ') : '';
     hs.device = inp.activeDevice;
-    hs.crosshair = freeAim && !this._adminHovered && !f1Driving && !heliRiding;
+    hs.crosshair = freeAim && !this._adminHovered && !f1Driving && !heliRiding && !subRiding;
     hs.crosshairX = this.coop.active ? inp.aimX * 0.5 : inp.aimX;
     hs.crosshairY = inp.aimY;
     hs.crosshairColor = role.css;
     hs.crosshairLocked = !!this.combat.aimTarget;
     hs.crosshairBloom = this.combat.crosshairBloom;
-    hs.lockHint = !freeAim && !usingPad && !this.input.locked && !f1Driving && !heliRiding;
+    hs.lockHint = !freeAim && !usingPad && !this.input.locked && !f1Driving && !heliRiding && !subRiding;
     hs.livesText = livesText;
     hs.ammoText = ammoText;
     this.ui.updateHUD(dt, hs);

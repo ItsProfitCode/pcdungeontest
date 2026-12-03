@@ -1,8 +1,9 @@
 // f1map.js — Map Dunia "F1 GRAND PRIX MUSEUM": pameran 6 tim F1 (Ferrari, Mercedes, Red Bull, McLaren, Aston Martin, Alpine) + F1 Temple Run menabrak Pac-Man!
 import * as THREE from 'three';
 import { RARITIES, generateEquipment, formatNum } from './items.js';
-import { canvasTexture, makeCanvas, makeLabelSprite, roundRect, addSurfaceGrain, makeBumpFromCanvas, brushedMetalTexture } from './world.js';
+import { canvasTexture, makeCanvas, makeLabelSprite, setLabelSprite, roundRect, addSurfaceGrain, makeBumpFromCanvas, brushedMetalTexture, createArcPortalVisual } from './world.js';
 import { disposeTree } from './player.js';
+import { SaveSystem } from './save.js';
 
 export const F1_TEAMS = [
   { id: 'ferrari', name: 'Scuderia Ferrari', short: 'FERRARI', num: '16', chassis: 'SF-24', primary: 0xdc0000, accent: 0xffdf00, rim: 0xffdf00, css: '#dc0000', speed: '355 km/j' },
@@ -14,6 +15,19 @@ export const F1_TEAMS = [
 ];
 
 const LANES = [-4.2, 0, 4.2];
+const F1_COOLDOWN_MS = 3 * 60 * 60 * 1000; // Event F1 hanya bisa dilakukan 3 jam sekali!
+const F1_RUN_DURATION = 60;                // Durasi sesi balapan Event F1: 60 detik
+const F1_MAX_LIVES = 3;                    // 3 Nyawa Mobil (tabrak obstacle mengurangi 1 nyawa!)
+
+function formatCooldownMs(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}j ${m}m ${s}d`;
+  if (m > 0) return `${m}m ${s}d`;
+  return `${s}d`;
+}
 
 // ===================== TEKSTUR REALISTIS MUSEUM & SIRKUIT F1 =====================
 function museumFloorTexture() {
@@ -332,6 +346,94 @@ function createSmashPacMan(tier) {
   return { group: g, topJaw, botJaw, tier, color };
 }
 
+// ===================== 3 JENIS OBSTACLE SIRKUIT F1 TEMPLE RUN =====================
+function createF1ObstacleMesh(kind) {
+  // kind: 'barrier' (rendah -> bisa dilompati Spasi atau pindah jalur)
+  //       'chicane' (tinggi -> WAJIB pindah jalur A/D!)
+  //       'oil'     (genangan oli + kerucut -> bisa dilompati atau hindari, bikin selip & kurangi nyawa!)
+  const g = new THREE.Group();
+  const beacons = [];
+
+  if (kind === 'barrier') {
+    // Barikade Ban FIA Merah-Putih (tinggi ~1.15 m — bisa diloncati pakai Spasi!)
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.88 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.35, roughness: 0.35 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
+
+    const tireGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.56, 14);
+    for (const tx of [-1.05, 0, 1.05]) {
+      const t = new THREE.Mesh(tireGeo, tireMat);
+      t.position.set(tx, 0.28, 0.2);
+      g.add(t);
+    }
+    for (let s = 0; s < 5; s++) {
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.52, 0.28), s % 2 === 0 ? redMat : whiteMat);
+      plank.position.set(-1.24 + s * 0.62, 0.84, 0);
+      g.add(plank);
+    }
+    for (const bx of [-1.25, 1.25]) {
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), beaconMat.clone());
+      lamp.position.set(bx, 1.24, 0);
+      g.add(lamp);
+      beacons.push(lamp.material);
+    }
+    return { group: g, beacons, kind, jumpClearY: 1.15, name: 'Barikade Ban FIA' };
+  }
+
+  if (kind === 'chicane') {
+    // Tembok Beton Chicane Tinggi bergaris Kuning-Hitam + Sirene Merah (WAJIB pindah jalur A/D!)
+    const concMat = new THREE.MeshStandardMaterial({ color: 0x2c323d, roughness: 0.78 });
+    const yelMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0x854d0e, emissiveIntensity: 0.35, roughness: 0.35 });
+    const blkMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.5 });
+    const redMat = new THREE.MeshBasicMaterial({ color: 0xff1e2e });
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(3.25, 2.75, 1.15), concMat);
+    base.position.y = 1.375;
+    g.add(base);
+    for (let s = 0; s < 5; s++) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.85, 1.22), s % 2 === 0 ? yelMat : blkMat);
+      bar.position.set(-1.24 + s * 0.62, 1.55, 0);
+      g.add(bar);
+    }
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.36, 0.42), redMat);
+    topBar.position.y = 2.95;
+    g.add(topBar);
+    beacons.push(redMat);
+    for (const bx of [-1.15, 0, 1.15]) {
+      const siren = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.45, 10), redMat);
+      siren.position.set(bx, 3.3, 0);
+      g.add(siren);
+    }
+    return { group: g, beacons, kind, jumpClearY: 99, name: 'Tembok Chicane Tinggi' };
+  }
+
+  // 'oil': Genangan Oli Licin + 2 Kerucut Peringatan Oranye (bisa dilompati Spasi atau hindari!)
+  const oilMat = new THREE.MeshStandardMaterial({
+    color: 0x161124,
+    emissive: 0x3b0764,
+    emissiveIntensity: 0.45,
+    roughness: 0.08,
+    metalness: 0.85
+  });
+  const oil = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.65, 0.06, 20), oilMat);
+  oil.scale.set(1.0, 1.0, 1.45);
+  oil.position.y = 0.04;
+  g.add(oil);
+
+  const coneMat = new THREE.MeshStandardMaterial({ color: 0xff5a12, emissive: 0x9a3412, emissiveIntensity: 0.35, roughness: 0.35 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
+  for (const [cx, cz] of [[-1.05, -0.65], [1.05, 0.55]]) {
+    const cn = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.92, 10), coneMat);
+    cn.position.set(cx, 0.46, cz);
+    g.add(cn);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.21, 0.16, 10), stripeMat);
+    band.position.set(cx, 0.5, cz);
+    g.add(band);
+  }
+  return { group: g, beacons, kind: 'oil', jumpClearY: 0.78, name: 'Genangan Oli & Kerucut' };
+}
+
 // ===================== DUNIA F1 GRAND PRIX MUSEUM + F1 TEMPLE RUN =====================
 export class F1MuseumWorld {
   constructor(game) {
@@ -343,7 +445,9 @@ export class F1MuseumWorld {
     this.exhibits = [];
     this.trackProps = [];
     this.pacTargets = [];
+    this.obstacles = [];
     this.time = 0;
+    this._lastCdSec = -1;
 
     this.selectedTeamIdx = 0;  // Default P1: Scuderia Ferrari!
     this.selectedTeamIdx2 = 1; // Default P2: Mercedes-AMG Petronas!
@@ -374,7 +478,15 @@ export class F1MuseumWorld {
     this.score = 0;
     this.runCuda = 0;
     this.runScrap = 0;
+    this.carLives = F1_MAX_LIVES;
+    this.runTimeLeft = F1_RUN_DURATION;
+    this.invulnT = 0;
+    this.invulnT2 = 0;
+    this.slipT = 0;
+    this.slipT2 = 0;
+    this.gearAwarded = false;
     this.spawnTimer = 0;
+    this.obsTimer = 1.4;
     this.laneCd = 0;
     this.driveCar = null;
     this.gateLbl = null;
@@ -639,7 +751,7 @@ export class F1MuseumWorld {
     }
 
     // Gerbang Start F1 Temple Run tepat di ujung utara aula museum (0, 0, -17)
-    const gateLbl = makeLabelSprite(['F1 TEMPLE RUN ARENA', 'Tabrak Pac-Man pakai Mobil F1!', '[E] Mulai Balapan'], {
+    const gateLbl = makeLabelSprite(['EVENT F1 TEMPLE RUN', 'Hindari Obstacle • Tabrak Pac-Man!', '[E] Mulai Event (3 Jam Sekali)'], {
       accent: '#dc0000',
       titleColor: '#dc0000',
       lineHeight: 0.44
@@ -647,6 +759,7 @@ export class F1MuseumWorld {
     gateLbl.position.set(0, 5.4, -17.2);
     this.group.add(gateLbl);
     this.gateLbl = gateLbl;
+    this._refreshGateCooldownLabel(true);
 
     // Pembatas tak terlihat saat belum mulai balapan agar pemain tidak jalan kaki jauh ke lintasan
     this.gateBlocker = new THREE.Box3(new THREE.Vector3(-9, 0, -20.5), new THREE.Vector3(9, 8, -18.5));
@@ -657,49 +770,48 @@ export class F1MuseumWorld {
       pos: new THREE.Vector3(0, 0, -15.5),
       radius: 4.5,
       label: () => {
+        const rem = this.getCooldownRemainingMs();
+        if (rem > 0) {
+          return `Event F1 Cooldown (3 Jam Sekali) — Tersedia lagi dalam ${formatCooldownMs(rem)}`;
+        }
         const coopOn = !!(this.game.coop && this.game.coop.active);
         return coopOn
-          ? `[E] Mulai F1 Co-Op 2P (${F1_TEAMS[this.selectedTeamIdx].short} & ${F1_TEAMS[this.selectedTeamIdx2].short})!`
-          : `[E] Mulai F1 Temple Run (${F1_TEAMS[this.selectedTeamIdx].short}) — Tabrak Pac-Man!`;
+          ? `[E] Mulai Event F1 Co-Op 2P (${F1_TEAMS[this.selectedTeamIdx].short} & ${F1_TEAMS[this.selectedTeamIdx2].short}) — 60 dtk!`
+          : `[E] Mulai Event F1 Temple Run (${F1_TEAMS[this.selectedTeamIdx].short}) — 60 dtk & Hati-hati Obstacle!`;
       },
       action: () => this.startF1Run()
     });
   }
 
   _buildReturnPortal() {
-    const m = this.mats;
     const px = 0;
     const pz = 35;
     const g = new THREE.Group();
     g.position.set(px, 0, pz);
+    g.rotation.y = Math.PI;
     this.group.add(g);
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 0.35, 24), m.dark);
-    base.position.y = 0.175;
-    g.add(base);
-    this.returnRingA = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.14, 10, 36), m.red);
-    this.returnRingA.position.y = 2.8;
-    g.add(this.returnRingA);
-    this.returnRingB = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.1, 10, 36), m.teal);
-    this.returnRingB.position.y = 2.8;
-    g.add(this.returnRingB);
-    const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(1.75, 28),
-      new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+    this.returnPortalVisual = createArcPortalVisual(g, {
+      scale: 0.84,
+      color1: 0xdc0000,
+      color2: 0x00d2be,
+      css: '#dc0000',
+      stoneHex: 0xeee9df,
+      reliefHex: 0xbab3a6,
+      trimHex: 0x6e2020,
+      auraPower: 1.55,
+      tierLevel: 5
+    });
+    this.colliders.push(
+      new THREE.Box3(new THREE.Vector3(px - 3.6, 0, pz - 1.7), new THREE.Vector3(px - 1.35, 8.5, pz + 1.7)),
+      new THREE.Box3(new THREE.Vector3(px + 1.35, 0, pz - 1.7), new THREE.Vector3(px + 3.6, 8.5, pz + 1.7))
     );
-    disc.position.y = 2.8;
-    g.add(disc);
-    const lbl = makeLabelSprite(['PORTAL KEMBALI', 'Tsushima Hub'], { accent: '#dc0000', titleColor: '#dc0000', lineHeight: 0.45 });
-    lbl.position.set(0, 5.6, 0);
+    const lbl = makeLabelSprite(['PORTAL KEMBALI', 'Tsushima Hub', 'Masuki Portal untuk Kembali'], { accent: '#dc0000', titleColor: '#dc0000', lineHeight: 0.45 });
+    lbl.position.set(0, 9.4, 0.4);
     g.add(lbl);
 
-    this.interactables.push({
-      id: 'f1-return',
-      pos: new THREE.Vector3(px, 0, pz - 1.8),
-      radius: 3.8,
-      label: () => '[E] Kembali ke Tsushima Hub',
-      action: () => this.game.exitF1Museum()
-    });
+    this.returnPortalPos = new THREE.Vector3(px, 0, pz);
+    this.portalCooldown = 1.4;
   }
 
   _rebuildDriveCar() {
@@ -743,8 +855,55 @@ export class F1MuseumWorld {
     this.game.ui.toast(`Player 2 memilih Mobil F1: ${team.name} (#${team.num})!`, 2600);
   }
 
+  getCooldownRemainingMs() {
+    const nextAt = (this.game && this.game.data && this.game.data.f1NextPlayAt) || 0;
+    return Math.max(0, nextAt - Date.now());
+  }
+
+  _refreshGateCooldownLabel(force = false) {
+    if (!this.gateLbl) return;
+    const rem = this.getCooldownRemainingMs();
+    const sec = Math.ceil(rem / 1000);
+    if (!force && sec === this._lastCdSec) return;
+    this._lastCdSec = sec;
+    if (rem > 0) {
+      setLabelSprite(
+        this.gateLbl,
+        ['EVENT F1 COOLDOWN (3 JAM)', `Tersedia lagi: ${formatCooldownMs(rem)}`, 'Hanya bisa dimainkan 3 jam sekali'],
+        { accent: '#f59e0b', titleColor: '#b45309', lineHeight: 0.44 }
+      );
+    } else {
+      setLabelSprite(
+        this.gateLbl,
+        ['EVENT F1 TEMPLE RUN', 'Hindari Obstacle • Tabrak Pac-Man!', '[E] Mulai Event (60 dtk • 3 Jam Sekali)'],
+        { accent: '#dc0000', titleColor: '#dc0000', lineHeight: 0.44 }
+      );
+    }
+  }
+
   startF1Run() {
     if (this.running) return;
+    const rem = this.getCooldownRemainingMs();
+    if (rem > 0) {
+      this.game.audio.error();
+      const remTxt = formatCooldownMs(rem);
+      this.game.ui.toast(`Event F1 hanya bisa dilakukan 3 jam sekali! Tunggu ${remTxt} lagi.`, 3600);
+      this.game.ui.popup({
+        kicker: 'EVENT F1 SEDANG COOLDOWN',
+        title: `Tunggu ${remTxt}`,
+        sub: 'Event F1 Grand Prix Temple Run hanya dapat dimainkan 1x setiap 3 jam.',
+        color: '#f59e0b'
+      });
+      this._refreshGateCooldownLabel(true);
+      return;
+    }
+
+    // Kunci cooldown 3 jam SEGERA saat event dimulai & simpan ke save (tidak bisa diakali refresh!)
+    if (this.game.data) {
+      this.game.data.f1NextPlayAt = Date.now() + F1_COOLDOWN_MS;
+      SaveSystem.save(this.game.data);
+    }
+
     const coopOn = !!(this.game.coop && this.game.coop.active);
     this.running = true;
     this.laneIdx = coopOn ? 0 : 1;
@@ -770,9 +929,18 @@ export class F1MuseumWorld {
     this.score = 0;
     this.runCuda = 0;
     this.runScrap = 0;
-    this.spawnTimer = 0.2;
+    this.carLives = F1_MAX_LIVES;
+    this.runTimeLeft = F1_RUN_DURATION;
+    this.invulnT = 0;
+    this.invulnT2 = 0;
+    this.slipT = 0;
+    this.slipT2 = 0;
+    this.gearAwarded = false;
+    this.spawnTimer = 0.3;
+    this.obsTimer = 1.6;
     this.laneCd = 0;
     this._clearPacTargets();
+    this._clearObstacles();
 
     // Sembunyikan papan gerbang "[E] Mulai Balapan", banner museum, & prompt agar tidak menghalangi kamera balap!
     if (this.gateLbl) this.gateLbl.visible = false;
@@ -801,21 +969,22 @@ export class F1MuseumWorld {
     const team = F1_TEAMS[this.selectedTeamIdx];
     const team2 = F1_TEAMS[this.selectedTeamIdx2];
     this.game.ui.popup({
-      kicker: coopOn ? 'F1 CO-OP 2P DIMULAI!' : 'F1 TEMPLE RUN DIMULAI!',
+      kicker: coopOn ? 'EVENT F1 CO-OP 2P (60 DETIK)!' : 'EVENT F1 TEMPLE RUN (60 DETIK)!',
       title: coopOn ? `${team.short} vs ${team2.short}` : `${team.short} #${team.num}`,
       sub: coopOn
-        ? 'P1: A/D Jalur • Spasi Lompat • Shift Nitro  |  P2: ←/→ Jalur • R-Shift Lompat • ↑/; Nitro!'
-        : 'A/D Pindah Jalur \u2022 Spasi Lompat \u2022 Shift Nitro \u2022 TABRAK PAC-MAN!',
+        ? 'Hindari Barikade, Chicane, & Oli (3 Nyawa)! A/D & \u2190/\u2192 Pindah Jalur \u2022 Spasi Lompat!'
+        : 'A/D Pindah Jalur \u2022 Spasi Lompat Barikade/Oli \u2022 Hindari Tembok Tinggi! (3 Nyawa Mobil)',
       color: team.css
     });
     this._updateRunObjective();
   }
 
-  stopF1Run() {
+  stopF1Run(reason = 'manual') {
     if (!this.running) return;
     const coopOn = !!(this.game.coop && this.game.coop.active);
     this.running = false;
     this._clearPacTargets();
+    this._clearObstacles();
     if (this.gateLbl) this.gateLbl.visible = true;
     if (this.museumBanner) this.museumBanner.visible = true;
     if (this.driveCar) this.driveCar.group.visible = false;
@@ -838,16 +1007,24 @@ export class F1MuseumWorld {
         this.game.camera2.updateProjectionMatrix();
       }
     }
-    this.game.audio.victory();
-    const scoreBreakdown = coopOn ? ` (P1: ${this.smashedP1} • P2: ${this.smashedP2})` : '';
+    if (this.game.data) SaveSystem.save(this.game.data);
+    this._refreshGateCooldownLabel(true);
+
+    if (reason === 'crash') this.game.audio.defeat();
+    else this.game.audio.victory();
+
+    const scoreBreakdown = coopOn ? ` (P1: ${this.smashedP1} \u2022 P2: ${this.smashedP2})` : '';
+    const kicker = reason === 'crash'
+      ? 'MOBIL F1 RUSAK MENABRAK OBSTACLE!'
+      : (reason === 'finish' ? 'EVENT F1 SELESAI (FINISH 60 DETIK)!' : 'EVENT F1 DIHENTIKAN');
     this.game.ui.popup({
-      kicker: 'F1 TEMPLE RUN SELESAI!',
+      kicker,
       title: `${this.smashed} Pac-Man Ditabrak!`,
-      sub: `+${formatNum(this.runCuda)} CUDA & +${formatNum(this.runScrap)} Scrap${scoreBreakdown}`,
-      color: F1_TEAMS[this.selectedTeamIdx].css,
+      sub: `+${formatNum(this.runCuda)} CUDA & +${formatNum(this.runScrap)} Scrap${scoreBreakdown} \u2022 Cooldown berikutnya: 3 Jam`,
+      color: reason === 'crash' ? '#ef4444' : F1_TEAMS[this.selectedTeamIdx].css,
       big: true
     });
-    this.game.ui.setObjective('F1 GRAND PRIX MUSEUM — Pilih mobil tim F1 atau tekan E di Gerbang Start untuk balapan lagi!');
+    this.game.ui.setObjective('F1 GRAND PRIX MUSEUM — Event F1 dalam cooldown 3 jam. Masuki Portal Kembali untuk ke Hub!');
   }
 
   _clearPacTargets() {
@@ -858,23 +1035,108 @@ export class F1MuseumWorld {
     this.pacTargets.length = 0;
   }
 
+  _clearObstacles() {
+    for (const o of this.obstacles) {
+      this.group.remove(o.mesh.group);
+      disposeTree(o.mesh.group);
+    }
+    this.obstacles.length = 0;
+  }
+
+  _spawnObstacleWave() {
+    // Spawn 1 atau 2 obstacle di 3 jalur (DIJAMIN selalu menyisakan minimal 1 jalur aman yang bisa dilalui!)
+    const progress = 1 - Math.max(0, this.runTimeLeft / F1_RUN_DURATION);
+    const twoObs = Math.random() < (0.38 + progress * 0.34);
+    const count = twoObs ? 2 : 1;
+    const laneOrder = [0, 1, 2];
+    for (let i = 2; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = laneOrder[i]; laneOrder[i] = laneOrder[j]; laneOrder[j] = tmp;
+    }
+
+    for (let i = 0; i < count; i++) {
+      const lane = laneOrder[i];
+      const r = Math.random();
+      const kind = r < 0.36 ? 'chicane' : (r < 0.72 ? 'barrier' : 'oil');
+      const mesh = createF1ObstacleMesh(kind);
+      const x = LANES[lane];
+      const z = -204 - i * 4;
+      mesh.group.position.set(x, 0, z);
+      this.group.add(mesh.group);
+      this.obstacles.push({
+        mesh,
+        lane,
+        x,
+        z,
+        kind,
+        jumpClearY: mesh.jumpClearY,
+        name: mesh.name,
+        phase: Math.random() * 6
+      });
+    }
+  }
+
+  _hitObstacle(obs, byP2) {
+    if (byP2) {
+      if (this.invulnT2 > 0) return false;
+      this.invulnT2 = 1.25;
+      if (obs.kind === 'oil') this.slipT2 = 0.9;
+    } else {
+      if (this.invulnT > 0) return false;
+      this.invulnT = 1.25;
+      if (obs.kind === 'oil') this.slipT = 0.9;
+    }
+
+    this.carLives = Math.max(0, this.carLives - 1);
+    this.combo = 0;
+    const hitPos = new THREE.Vector3(obs.x, 0.9, obs.z);
+    this.game.combat.spawnBurst(hitPos, obs.kind === 'oil' ? 0xa855f7 : 0xff3b00, 26, 11, 0.95, 7);
+    this.game.combat.spawnShockwave(new THREE.Vector3(obs.x, 0.15, obs.z), 4.6, 0xff1e2e, 0.38);
+    this.game.combat.spawnDamageNumber(hitPos, `TABRAK ${obs.name.toUpperCase()}! (-1 NYAWA)`, 'crit');
+    this.game.audio.explosion(false);
+    this.game.ui.flashRed();
+    if (byP2) {
+      if (this.game.camRig2) this.game.camRig2.shake(0.7);
+      if (this.game.input2) this.game.input2.rumble(260, 0.8, 0.9);
+    } else {
+      this.game.camRig.shake(0.7);
+      this.game.input.rumble(260, 0.8, 0.9);
+    }
+    this.game.ui.toast(
+      this.carLives > 0
+        ? `AWAS! Menabrak ${obs.name}! Combo reset \u2022 Sisa Nyawa Mobil: ${this.carLives}/${F1_MAX_LIVES}`
+        : `CRASH! Mobil F1 hancur menabrak ${obs.name}!`,
+      2200
+    );
+    this._updateRunObjective();
+    return true;
+  }
+
   _spawnPacWave() {
-    // Spawn 1-2 (atau 2-3 saat Co-Op 2P) objek Pac-Man di 3 jalur untuk ditabrak mobil F1!
+    // Spawn 1-2 (atau 2 saat Co-Op 2P) objek Pac-Man di jalur yang bebas obstacle di dekatnya!
     const coopOn = !!(this.game.coop && this.game.coop.active);
-    const count = coopOn ? (Math.random() < 0.35 ? 3 : 2) : (Math.random() < 0.42 ? 2 : 1);
+    const count = coopOn ? 2 : (Math.random() < 0.36 ? 2 : 1);
+    const blockedLanes = new Set();
+    for (let k = 0; k < this.obstacles.length; k++) {
+      if (this.obstacles[k].z < -176) blockedLanes.add(this.obstacles[k].lane);
+    }
     const usedLanes = new Set();
     for (let i = 0; i < count; i++) {
       let lane = Math.floor(Math.random() * 3);
-      while (usedLanes.has(lane)) lane = (lane + 1) % 3;
+      for (let tries = 0; tries < 3; tries++) {
+        if (!usedLanes.has(lane) && !blockedLanes.has(lane)) break;
+        lane = (lane + 1) % 3;
+      }
+      if (usedLanes.has(lane) || blockedLanes.has(lane)) continue;
       usedLanes.add(lane);
 
       const r = Math.random();
-      const tier = r < 0.14 ? 'gold' : r < 0.38 ? 'cyan' : 'yellow';
-      const air = tier === 'gold' && Math.random() < 0.45;
+      const tier = r < 0.10 ? 'gold' : r < 0.32 ? 'cyan' : 'yellow';
+      const air = tier === 'gold' && Math.random() < 0.5;
       const mesh = createSmashPacMan(tier);
       const x = LANES[lane];
       const y = air ? 2.9 : 1.05;
-      const z = -195 - i * 10;
+      const z = -195 - i * 11;
       mesh.group.position.set(x, y, z);
       this.group.add(mesh.group);
       this.pacTargets.push({ mesh, x, y, baseY: y, z, tier, air, phase: Math.random() * 6 });
@@ -884,15 +1146,17 @@ export class F1MuseumWorld {
   _updateRunObjective() {
     const team = F1_TEAMS[this.selectedTeamIdx];
     const coopOn = !!(this.game.coop && this.game.coop.active);
+    const sec = Math.max(0, Math.ceil(this.runTimeLeft));
+    const hearts = '\u2665'.repeat(Math.max(0, this.carLives)) + '\u2661'.repeat(Math.max(0, F1_MAX_LIVES - this.carLives));
     if (coopOn) {
       const team2 = F1_TEAMS[this.selectedTeamIdx2];
       this.game.ui.setObjective(
-        `F1 CO-OP (${team.short} & ${team2.short}) \u2022 P1: ${this.smashedP1} | P2: ${this.smashedP2} \u2022 Combo x${this.combo} \u2022 +${formatNum(this.runCuda)} CUDA  |  [E/P] Selesai`
+        `EVENT F1 CO-OP (${team.short} & ${team2.short}) \u2022 Waktu: ${sec}s \u2022 Nyawa: ${hearts} \u2022 P1:${this.smashedP1} P2:${this.smashedP2} \u2022 +${formatNum(this.runCuda)} CUDA | [E] Selesai`
       );
       return;
     }
     this.game.ui.setObjective(
-      `F1 TEMPLE RUN (${team.short}) \u2022 Tabrak: ${this.smashed} Pac-Man \u2022 Combo x${this.combo} \u2022 +${formatNum(this.runCuda)} CUDA  |  [A/D] Jalur \u2022 [Spasi] Lompat \u2022 [Shift] Nitro \u2022 [E] Selesai`
+      `EVENT F1 (${team.short}) \u2022 Waktu: ${sec}s \u2022 Nyawa: ${hearts} \u2022 Tabrak: ${this.smashed} \u2022 Combo x${this.combo} \u2022 +${formatNum(this.runCuda)} CUDA | [A/D] Jalur \u2022 [Spasi] Lompat \u2022 [E] Selesai`
     );
   }
 
@@ -915,18 +1179,19 @@ export class F1MuseumWorld {
   }
 
   _awardPacSmash(p, byP2, isNitro) {
+    // HADIAH EVENT F1 SUDAH DI-NERF (~75% lebih seimbang agar tidak merusak progresi utama!)
     const gen = this.game.data.activeGen;
     const coopOn = !!(this.game.coop && this.game.coop.active);
     this.smashed++;
     if (byP2) this.smashedP2++;
     else this.smashedP1++;
     this.combo++;
-    const mul = (isNitro ? 1.5 : 1.0) * (1 + Math.min(2.0, this.combo * 0.05));
-    const baseC = p.tier === 'gold' ? 150 : p.tier === 'cyan' ? 60 : 35;
-    const baseS = p.tier === 'gold' ? 60 : p.tier === 'cyan' ? 25 : 15;
+    const mul = (isNitro ? 1.2 : 1.0) * (1 + Math.min(0.5, this.combo * 0.025));
+    const baseC = p.tier === 'gold' ? 38 : p.tier === 'cyan' ? 16 : 8;
+    const baseS = p.tier === 'gold' ? 14 : p.tier === 'cyan' ? 6 : 3;
     const gainC = Math.round(baseC * gen * mul);
     const gainS = Math.round(baseS * gen * mul);
-    const pts = Math.round((p.tier === 'gold' ? 500 : p.tier === 'cyan' ? 200 : 100) * mul);
+    const pts = Math.round((p.tier === 'gold' ? 250 : p.tier === 'cyan' ? 100 : 50) * mul);
     this.runCuda += gainC;
     this.runScrap += gainS;
     this.score += pts;
@@ -935,34 +1200,35 @@ export class F1MuseumWorld {
     this.game.data.stats.kills++;
 
     const hitPos = new THREE.Vector3(p.x, p.y, p.z);
-    this.game.combat.spawnBurst(hitPos, p.mesh.color, p.tier === 'gold' ? 28 : 16, 11, 0.95, 10);
-    this.game.combat.spawnBurst(hitPos, 0xffffff, 8, 9, 0.7, 8);
-    this.game.combat.spawnShockwave(new THREE.Vector3(p.x, 0.15, p.z), p.tier === 'gold' ? 5.0 : 3.2, p.mesh.color, 0.32);
+    this.game.combat.spawnBurst(hitPos, p.mesh.color, p.tier === 'gold' ? 24 : 14, 10, 0.85, 9);
+    this.game.combat.spawnBurst(hitPos, 0xffffff, 7, 8, 0.65, 7);
+    this.game.combat.spawnShockwave(new THREE.Vector3(p.x, 0.15, p.z), p.tier === 'gold' ? 4.4 : 2.8, p.mesh.color, 0.3);
     const tag = coopOn ? (byP2 ? 'P2 SMASH!' : 'P1 SMASH!') : 'SMASH!';
     this.game.combat.spawnDamageNumber(hitPos, `${tag} +${gainC} CUDA`, p.tier === 'gold' ? 'crit' : 'heal');
     this.game.audio.hit(p.tier === 'gold');
     if (p.tier === 'gold') this.game.audio.explosion();
     if (byP2) {
-      if (this.game.camRig2) this.game.camRig2.shake(p.tier === 'gold' ? 0.45 : 0.22);
-      if (this.game.input2) this.game.input2.rumble(p.tier === 'gold' ? 220 : 95, 0.5, p.tier === 'gold' ? 0.9 : 0.55);
+      if (this.game.camRig2) this.game.camRig2.shake(p.tier === 'gold' ? 0.4 : 0.18);
+      if (this.game.input2) this.game.input2.rumble(p.tier === 'gold' ? 180 : 80, 0.45, p.tier === 'gold' ? 0.8 : 0.45);
     } else {
-      this.game.camRig.shake(p.tier === 'gold' ? 0.45 : 0.22);
-      this.game.input.rumble(p.tier === 'gold' ? 220 : 95, 0.5, p.tier === 'gold' ? 0.9 : 0.55);
+      this.game.camRig.shake(p.tier === 'gold' ? 0.4 : 0.18);
+      this.game.input.rumble(p.tier === 'gold' ? 180 : 80, 0.45, p.tier === 'gold' ? 0.8 : 0.45);
     }
 
-    // Milestone tiap 10 Pac-Man ditabrak!
-    if (this.smashed % 10 === 0) {
-      const bonus = 250 * gen;
+    // Milestone nerf: tiap 15 Pac-Man bonus +60xGen CUDA, & maksimal 1 Gear Rare pada 30 Pac-Man per sesi event!
+    if (this.smashed % 15 === 0) {
+      const bonus = 60 * gen;
       this.game.data.cuda += bonus;
       this.runCuda += bonus;
       this.game.audio.victory();
-      if (this.game.data.inventory.length < 24) {
-        const it = generateEquipment(gen, this.smashed >= 20 ? 'epic' : 'rare', this.game.data.nextItemId++);
+      if (!this.gearAwarded && this.smashed >= 30 && this.game.data.inventory.length < 24) {
+        this.gearAwarded = true;
+        const it = generateEquipment(gen, 'rare', this.game.data.nextItemId++);
         this.game.data.inventory.push(it);
         const r = RARITIES[it.rarity];
-        this.game.ui.toast(`MILESTONE ${this.smashed} PAC-MAN! +${formatNum(bonus)} CUDA & ${r.name}: ${it.name}!`, 3200);
+        this.game.ui.toast(`MILESTONE ${this.smashed} PAC-MAN! +${formatNum(bonus)} CUDA & Bonus ${r.name}: ${it.name}!`, 3000);
       } else {
-        this.game.ui.toast(`MILESTONE ${this.smashed} PAC-MAN! Bonus +${formatNum(bonus)} CUDA!`, 2800);
+        this.game.ui.toast(`MILESTONE ${this.smashed} PAC-MAN! Bonus +${formatNum(bonus)} CUDA!`, 2400);
       }
     }
   }
@@ -971,23 +1237,50 @@ export class F1MuseumWorld {
     this.time += dt;
     const t = this.time;
 
-    if (this.returnRingA) {
-      this.returnRingA.rotation.z += dt * 1.4;
-      this.returnRingB.rotation.z -= dt * 2.0;
-    }
+    if (this.returnPortalVisual) this.returnPortalVisual.animate(dt, this.time, 1.1);
     for (const ex of this.exhibits) {
       ex.turntable.rotation.y += dt * 0.45;
     }
 
-    if (!this.running) return;
+    if (!this.running) {
+      this._refreshGateCooldownLabel(false);
+      if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+      if (this.portalCooldown <= 0 && this.returnPortalPos && this.game.state === 'playing' && !this.game.transitioning) {
+        const pList = (this.game.coop && this.game.coop.active && this.game.player2)
+          ? [this.game.player, this.game.player2] : [this.game.player];
+        for (let i = 0; i < pList.length; i++) {
+          const pl = pList[i];
+          if (!pl || pl.isDefeated) continue;
+          if (Math.abs(pl.pos.x - this.returnPortalPos.x) <= 1.45 && Math.abs(pl.pos.z - this.returnPortalPos.z) <= 1.35 && pl.pos.y < 3.6) {
+            this.portalCooldown = 1.6;
+            this.game.exitF1Museum();
+            break;
+          }
+        }
+      }
+      return;
+    }
 
     const coopOn = !!(this.game.coop && this.game.coop.active && inp2 && this.driveCar2);
 
-    // ===================== LOGIKA BALAPAN F1 TEMPLE RUN (SOLO & CO-OP 2P) =====================
+    // ===================== LOGIKA BALAPAN EVENT F1 TEMPLE RUN (SOLO & CO-OP 2P + OBSTACLE!) =====================
     if (inp.wasPressed('KeyE') || inp.wasPressed('GamepadB') || (coopOn && inp2.wasPressed('KeyE'))) {
-      this.stopF1Run();
+      this.stopF1Run('manual');
       return;
     }
+
+    // Timer sesi 60 detik Event F1 & invulnerability / slip timer
+    const prevSec = Math.ceil(this.runTimeLeft);
+    this.runTimeLeft = Math.max(0, this.runTimeLeft - dt);
+    if (Math.ceil(this.runTimeLeft) !== prevSec) this._updateRunObjective();
+    if (this.runTimeLeft <= 0) {
+      this.stopF1Run('finish');
+      return;
+    }
+    if (this.invulnT > 0) this.invulnT = Math.max(0, this.invulnT - dt);
+    if (this.invulnT2 > 0) this.invulnT2 = Math.max(0, this.invulnT2 - dt);
+    if (this.slipT > 0) this.slipT = Math.max(0, this.slipT - dt);
+    if (this.slipT2 > 0) this.slipT2 = Math.max(0, this.slipT2 - dt);
 
     // --- KONTROL MOBIL PLAYER 1 (LAYAR KIRI) ---
     if (this.laneCd > 0) this.laneCd -= dt;
@@ -1057,10 +1350,12 @@ export class F1MuseumWorld {
 
     const car = this.driveCar;
     const carZ = -24 + this.carZOff;
+    car.group.visible = this.invulnT <= 0 || (Math.floor(t * 16) % 2 === 0);
     car.group.position.set(this.carX, this.carY, carZ);
     if (this.game.player) this.game.player.pos.set(this.carX, this.carY, carZ);
+    const slipWobble1 = this.slipT > 0 ? Math.sin(t * 28) * 0.35 : 0;
     car.group.rotation.z = -diffX * 0.06;
-    car.group.rotation.y = -diffX * 0.09;
+    car.group.rotation.y = -diffX * 0.09 + slipWobble1;
     car.group.rotation.x = this.carY > 0.05 ? Math.min(0.22, this.carVy * 0.014) : 0;
     for (const w of car.wheels) w.rotation.x -= this.carSpeed * dt * 2.2;
     car.exhaustFlame.visible = this.nitro || this.carSpeed > 44;
@@ -1079,11 +1374,12 @@ export class F1MuseumWorld {
       const diffX2 = targetX2 - this.carX2;
       this.carX2 += diffX2 * Math.min(1, dt * 15);
       const car2 = this.driveCar2;
-      car2.group.visible = true;
+      car2.group.visible = this.invulnT2 <= 0 || (Math.floor(t * 16) % 2 === 0);
       car2.group.position.set(this.carX2, this.carY2, carZ2);
       if (this.game.player2) this.game.player2.pos.set(this.carX2, this.carY2, carZ2);
+      const slipWobble2 = this.slipT2 > 0 ? Math.sin(t * 28) * 0.35 : 0;
       car2.group.rotation.z = -diffX2 * 0.06;
-      car2.group.rotation.y = -diffX2 * 0.09;
+      car2.group.rotation.y = -diffX2 * 0.09 + slipWobble2;
       car2.group.rotation.x = this.carY2 > 0.05 ? Math.min(0.22, this.carVy2 * 0.014) : 0;
       for (const w of car2.wheels) w.rotation.x -= this.carSpeed * dt * 2.2;
       car2.exhaustFlame.visible = this.nitro2 || this.carSpeed > 44;
@@ -1105,11 +1401,56 @@ export class F1MuseumWorld {
       if (pr.position.z > -16) pr.position.z -= 240;
     }
 
+    // Spawn & animasikan OBSTACLE Sirkuit F1 (Barikade Ban FIA, Tembok Chicane Tinggi, & Genangan Oli!)
+    this.obsTimer -= dt;
+    if (this.obsTimer <= 0) {
+      this._spawnObstacleWave();
+      const prog = 1 - Math.max(0, this.runTimeLeft / F1_RUN_DURATION);
+      this.obsTimer = Math.max(0.72, 1.48 - prog * 0.52);
+    }
+
+    for (let i = this.obstacles.length - 1; i >= 0; i--) {
+      const o = this.obstacles[i];
+      o.z += distDelta;
+      o.mesh.group.position.z = o.z;
+      if (o.mesh.beacons && o.mesh.beacons.length > 0) {
+        const blink = Math.sin(t * 14 + o.phase) > 0;
+        for (let b = 0; b < o.mesh.beacons.length; b++) {
+          o.mesh.beacons[b].color.setHex(
+            o.kind === 'chicane' ? (blink ? 0xff1e2e : 0x5c0710) : (blink ? 0xffbf1a : 0x7c2d12)
+          );
+        }
+      }
+
+      // Cek tabrakan obstacle (jika barikade rendah / oli & mobil melompat cukup tinggi -> lolos mulus!)
+      const hitObsP1 = Math.abs(this.carX - o.x) < 1.85 && Math.abs(carZ - o.z) < 2.35 && this.carY < o.jumpClearY;
+      const hitObsP2 = coopOn && Math.abs(this.carX2 - o.x) < 1.85 && Math.abs(carZ2 - o.z) < 2.35 && this.carY2 < o.jumpClearY;
+      if (hitObsP1 || hitObsP2) {
+        const crashed = this._hitObstacle(o, !hitObsP1);
+        if (crashed) {
+          this.group.remove(o.mesh.group);
+          disposeTree(o.mesh.group);
+          this.obstacles.splice(i, 1);
+          if (this.carLives <= 0) {
+            this.stopF1Run('crash');
+            return;
+          }
+          continue;
+        }
+      }
+
+      if (o.z > -15) {
+        this.group.remove(o.mesh.group);
+        disposeTree(o.mesh.group);
+        this.obstacles.splice(i, 1);
+      }
+    }
+
     // Spawn & animasikan objek Pac-Man yang bergerak menuju mobil F1 untuk ditabrak!
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this._spawnPacWave();
-      this.spawnTimer = Math.max(0.36, (coopOn ? 0.8 : 0.92) - this.smashed * 0.012);
+      this.spawnTimer = Math.max(0.45, (coopOn ? 0.88 : 1.0) - this.smashed * 0.01);
     }
 
     for (let i = this.pacTargets.length - 1; i >= 0; i--) {
@@ -1173,6 +1514,7 @@ export class F1MuseumWorld {
 
   dispose(scene) {
     this._clearPacTargets();
+    this._clearObstacles();
     if (this.group.parent) this.group.parent.remove(this.group);
     disposeTree(this.group);
     if (scene && scene.fog === this.fog) scene.fog = null;

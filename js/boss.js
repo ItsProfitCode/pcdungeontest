@@ -86,20 +86,24 @@ function drawJensenFace(canvas, enraged, glitchSeed) {
 }
 
 export class JensenBoss {
-  constructor(game, arenaCenter, arenaHalf, gen, onDefeated) {
+  constructor(game, arenaCenter, arenaHalf, gen, onDefeated, diffOpts = null) {
     this.game = game;
     this.arenaCenter = arenaCenter.clone();
     this.arenaHalf = arenaHalf;
     this.gen = gen;
     this.genData = GENS[gen] || GENS[1];
-    this.name = this.genData.boss;
-    this.baseSpeed = this.genData.bossSpeed;
+    const dTag = diffOpts && diffOpts.tag ? ` [${diffOpts.tag}]` : '';
+    const hpMul = (diffOpts && diffOpts.hpMul) || 1;
+    const dmgMul = (diffOpts && diffOpts.dmgMul) || 1;
+    const spdMul = (diffOpts && diffOpts.spdMul) || 1;
+    this.name = this.genData.boss + dTag;
+    this.baseSpeed = this.genData.bossSpeed * spdMul;
     this.onDefeated = onDefeated;
 
     const mult = GEN_MULT[gen] || 1;
-    this.maxHp = Math.round(950 * mult);
+    this.maxHp = Math.round(950 * mult * hpMul);
     this.hp = this.maxHp;
-    this.dmg = Math.round(24 * mult);
+    this.dmg = Math.round(24 * mult * dmgMul);
     this.phase = 1;
     this.alive = true;
     this.radius = 1.9;
@@ -418,6 +422,7 @@ export class JensenBoss {
         this._clearTelegraphs();
         this.game.audio.explosion();
         this.game.camRig.shake(0.55);
+        this.game.combat.spawnTimeframeExplosion(this.targetPos, 5.2);
         this.game.combat.spawnShockwave(this.targetPos, 5.5, 0xff2b2b, 0.35);
         this.game.combat.spawnBurst(this.targetPos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0x76b900, 18, 8, 1.1);
         for (const pl of players) {

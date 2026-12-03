@@ -46,6 +46,8 @@ export function defaultSave(saveName = 'Save 1', slotIndex = 0) {
     flags: { introSeen: false, tutorialDone: false, loreSeen: {}, endingSeen: {} },
     settings: defaultSettings(),
     nextItemId: 1,
+    f1NextPlayAt: 0,
+    bossRewardAt: {},
     lastSaved: Date.now()
   };
 }
@@ -125,6 +127,7 @@ export function migrate(raw, fallbackSlot = 0) {
   d.inventory = d.inventory.filter(it => it && typeof it === 'object').slice(0, INVENTORY_SIZE);
   d.consumables.repair = Math.max(0, Math.floor(d.consumables.repair));
   d.consumables.energy = Math.max(0, Math.floor(d.consumables.energy));
+  d.f1NextPlayAt = Math.max(0, Math.floor(Number(d.f1NextPlayAt) || 0));
   const s = d.settings;
   s.sensitivity = Math.min(3, Math.max(0.2, s.sensitivity));
   s.volume = Math.min(1, Math.max(0, s.volume));
@@ -231,6 +234,19 @@ export const SaveSystem = {
     } catch (e) {
       return false;
     }
+  },
+  _saveTimer: null,
+  _pendingData: null,
+  saveSoon(data, delayMs = 450) {
+    this._pendingData = data;
+    if (this._saveTimer) clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      if (this._pendingData) {
+        this.save(this._pendingData);
+        this._pendingData = null;
+      }
+    }, delayMs);
   },
   deleteSlot(slotIndex) {
     const slots = readAllSlots();

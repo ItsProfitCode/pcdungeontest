@@ -69,15 +69,60 @@ function makeDungeonFloorTex(theme) {
   return { map, bump: makeBumpFromCanvas(c, 2.0) };
 }
 
+const DIFFICULTY_MODES = {
+  hardcore: {
+    tag: 'HARDCORE',
+    title: 'DUNGEON MODE HARDCORE',
+    lives: 1,
+    hpMul: 1.9,
+    dmgMul: 1.55,
+    spdMul: 1.2,
+    bossHpMul: 2.25,
+    bossDmgMul: 1.65,
+    bossSpdMul: 1.18,
+    extraWave: 2,
+    theme: {
+      bg: 0x2b0a10, fog: 0x3f1018, wall: 0xb8767e, floorA: '#d9b8bc', floorB: '#ff2244',
+      accent: 0xff2244, light: 0xffd2d6,
+      enemies: ['screw_bot', 'cryo_shard', 'thermal_imp', 'cache_sentinel', 'volt_phantom', 'laser_drone'],
+      boss: 'jensen'
+    }
+  },
+  extreme: {
+    tag: 'EXTREME',
+    title: 'DUNGEON MODE EXTREME',
+    lives: 1,
+    hpMul: 3.0,
+    dmgMul: 2.15,
+    spdMul: 1.32,
+    bossHpMul: 3.6,
+    bossDmgMul: 2.25,
+    bossSpdMul: 1.28,
+    extraWave: 3,
+    theme: {
+      bg: 0x130626, fog: 0x220c42, wall: 0xb78ff0, floorA: '#d8ccf5', floorB: '#c026d3',
+      accent: 0xc026d3, light: 0xe6d4ff,
+      enemies: ['thermal_imp', 'cache_sentinel', 'volt_phantom', 'laser_drone', 'frost_turret'],
+      boss: 'jensen'
+    }
+  }
+};
+
 export class DungeonWorld {
-  constructor(game, stageId, gen) {
+  constructor(game, stageId, gen, difficulty = 'normal', returnHubPos = null) {
     this.game = game;
     this.stageId = stageId;
     this.gen = gen;
+    this.difficulty = (difficulty === 'hardcore' || difficulty === 'extreme') ? difficulty : 'normal';
+    this.diffCfg = DIFFICULTY_MODES[this.difficulty] || null;
+    this.diffScale = this.diffCfg
+      ? { hpMul: this.diffCfg.hpMul, dmgMul: this.diffCfg.dmgMul, spdMul: this.diffCfg.spdMul }
+      : null;
+    this.returnHubPos = returnHubPos ? returnHubPos.slice() : null;
     this.stage = STAGES[stageId];
-    this.theme = THEMES[stageId];
+    this.theme = this.diffCfg ? this.diffCfg.theme : THEMES[stageId];
     this.group = new THREE.Group();
-    this.group.name = 'dungeon_' + stageId;
+    this.group.name = 'dungeon_' + stageId + '_' + this.difficulty;
     this.colliders = [];
     this.baseColliders = [];
     this.fallbackColliders = [];
@@ -101,7 +146,7 @@ export class DungeonWorld {
     this.kills = 0;
     this.runScrap = 0;
     this.runItems = [];
-    this.lives = 3;
+    this.lives = this.diffCfg ? this.diffCfg.lives : 3;
 
     this.bgColor = new THREE.Color(this.theme.bg);
     this.fog = new THREE.Fog(this.theme.fog, 22, 92);
@@ -634,30 +679,51 @@ export class DungeonWorld {
     this.highestRoom = Math.max(this.highestRoom, idx);
 
     if (idx < 3) {
-      // Wave musuh (3 + idx musuh)
-      const count = 3 + idx;
+      // Wave musuh (normal: 3 + idx; Hardcore: +2 musuh; Extreme: +3 musuh + Mini-Boss Elit!)
+      const extra = this.diffCfg ? this.diffCfg.extraWave : 0;
+      const count = 3 + idx + extra;
       const types = this.theme.enemies;
       for (let i = 0; i < count; i++) {
         const typeId = types[Math.floor(Math.random() * types.length)];
         const angle = (i / count) * Math.PI * 2;
-        const rad = 5 + Math.random() * 4;
+        const rad = 5 + Math.random() * 4.5;
         const pos = new THREE.Vector3(Math.cos(angle) * rad, 0, room.cz - 2 + Math.sin(angle) * rad);
-        this.game.enemies.spawn(typeId, pos, this.gen, idx, (e) => this._onEnemyDied(e));
+        this.game.enemies.spawn(typeId, pos, this.gen, idx, (e) => this._onEnemyDied(e), this.diffScale);
       }
-      this.game.ui.setObjective(`Stage ${this.stageId} — Ruangan ${idx + 1}/3: Kalahkan semua musuh!`);
+      // Mini-boss penjaga ruangan pada Mode Hardcore (Ruang 3) & Mode Extreme (Ruang 2 & 3)!
+      if (this.difficulty === 'hardcore' && idx === 2) {
+        this.game.enemies.spawn('overclock_warden', new THREE.Vector3(0, 0, room.cz - 3), this.gen, idx, (e) => this._onEnemyDied(e), this.diffScale);
+      } else if (this.difficulty === 'extreme' && idx >= 1) {
+        const mbType = idx === 1 ? 'overclock_warden' : 'quantum_architect';
+        this.game.enemies.spawn(mbType, new THREE.Vector3(0, 0, room.cz - 3), this.gen, idx, (e) => this._onEnemyDied(e), this.diffScale);
+      }
+      const modeLabel = this.diffCfg ? `${this.diffCfg.title} (1 NYAWA)` : `Stage ${this.stageId}`;
+      this.game.ui.setObjective(`${modeLabel} \u2014 Ruangan ${idx + 1}/3: Kalahkan semua musuh!`);
     } else {
       // Ruang Boss
       if (this.stageId === 6) {
         this.game.audio.setMusic('boss');
-        this.jensen = new JensenBoss(this.game, new THREE.Vector3(0, 0, room.cz), room.half, this.gen, (b) => this._onJensenDefeated(b));
+        const bossDiff = this.diffCfg
+          ? { hpMul: this.diffCfg.bossHpMul, dmgMul: this.diffCfg.bossDmgMul, spdMul: this.diffCfg.bossSpdMul, tag: this.diffCfg.tag }
+          : null;
+        this.jensen = new JensenBoss(this.game, new THREE.Vector3(0, 0, room.cz), room.half, this.gen, (b) => this._onJensenDefeated(b), bossDiff);
         this.boss = this.jensen;
+        // Pengawal elit di ruang Boss untuk Hardcore (2) & Extreme (3)!
+        if (this.diffCfg) {
+          const escorts = this.difficulty === 'extreme' ? ['volt_phantom', 'laser_drone', 'cache_sentinel'] : ['volt_phantom', 'cache_sentinel'];
+          for (let ei = 0; ei < escorts.length; ei++) {
+            const a = (ei / escorts.length) * Math.PI * 2;
+            const ep = new THREE.Vector3(Math.cos(a) * 8.5, 0, room.cz + Math.sin(a) * 6.5);
+            this.game.enemies.spawn(escorts[ei], ep, this.gen, 3, (e) => this._onEnemyDied(e), this.diffScale);
+          }
+        }
         this.game.ui.showBossBar(this.jensen.name);
         this.game.ui.setObjective(`FINAL BOSS: Kalahkan ${this.jensen.name}!`);
         this.game.audio.bossRoar();
       } else {
         this.game.audio.setMusic('boss');
         const bossPos = new THREE.Vector3(0, 0, room.cz - 4);
-        const mb = this.game.enemies.spawn(this.theme.boss, bossPos, this.gen, 3, (e) => this._onMiniBossDied(e));
+        const mb = this.game.enemies.spawn(this.theme.boss, bossPos, this.gen, 3, (e) => this._onMiniBossDied(e), this.diffScale);
         this.boss = mb;
         if (mb) {
           this.game.ui.showBossBar(mb.cfg.name);
@@ -668,7 +734,7 @@ export class DungeonWorld {
   }
 
   spawnBossMinion(typeId, pos) {
-    this.game.enemies.spawn(typeId, pos, this.gen, 3, (e) => this._onEnemyDied(e));
+    this.game.enemies.spawn(typeId, pos, this.gen, 3, (e) => this._onEnemyDied(e), this.diffScale);
   }
 
   _onEnemyDied(e) {
@@ -700,6 +766,7 @@ export class DungeonWorld {
     this.game.data.stats.bossKills++;
     this.game.audio.explosion();
     this.game.camRig.shake(0.6);
+    this.game.combat.spawnTimeframeExplosion(e.pos, 5.8);
     this.game.combat.spawnBurst(e.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x76b900, 26, 9, 1.3);
     this.game.ui.hideBossBar();
 
@@ -720,6 +787,7 @@ export class DungeonWorld {
     this.game.enemies.clearAll();
     this.game.audio.explosion();
     this.game.camRig.shake(0.95);
+    this.game.combat.spawnTimeframeExplosion(boss.pos, 8.8, { isNuke: true });
     this.game.combat.spawnBurst(boss.pos.clone().add(new THREE.Vector3(0, 2.2, 0)), 0x76b900, 42, 11, 1.5);
     this.game.combat.spawnBurst(boss.pos.clone().add(new THREE.Vector3(0, 2.2, 0)), 0x15181c, 24, 9, 1.4);
     this.game.ui.hideBossBar();

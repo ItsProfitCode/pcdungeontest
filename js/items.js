@@ -297,6 +297,7 @@ export const STAT_LABELS = {
 };
 
 export function rollRarity(minRarity = 'common') {
+  if (minRarity === 'legendary') return 'legendary';
   const r = Math.random();
   if (minRarity === 'epic') return r < 0.2 ? 'legendary' : 'epic';
   if (minRarity === 'rare') {
@@ -368,12 +369,12 @@ export function formatStatLine(key, val) {
   return `${label} +${v}%`;
 }
 
-// ===================== KATALOG SKIN (ORIGINAL R.E.P.O., NARUTO, X-MEN) =====================
+// ===================== KATALOG SKIN HIGH-POLY 3D (VIKING BASE, NARUTO, X-MEN) =====================
 export const DEFAULT_SKIN = 'repo_original';
 
 export const SKIN_CATEGORIES = [
   { id: 'all', name: 'Semua Skin' },
-  { id: 'repo', name: 'Original (R.E.P.O.)' },
+  { id: 'repo', name: 'Viking (Base)' },
   { id: 'naruto', name: 'Naruto' },
   { id: 'xmen', name: 'X-Men' }
 ];
@@ -388,112 +389,112 @@ export const SKINS = {
   repo_original: {
     id: 'repo_original',
     category: 'repo',
-    tag: 'ORIGINAL R.E.P.O.',
-    name: 'R.E.P.O. Semibot (Original)',
+    tag: 'BASE HIGH-POLY',
+    name: 'Viking Medieval Warrior',
     cost: 0,
-    accent: '#76b900',
-    swatch: ['#76b900', '#cbd5dc', '#eaf0eb'],
-    desc: 'Desain original R.E.P.O. Semibot lengkap dengan antena, rahang berengsel, dan warna mengikuti Role aktif.'
+    accent: '#d97706',
+    swatch: ['#7c5a3c', '#94a3b8', '#d97706'],
+    desc: 'Karakter dasar High-Poly 3D Ksatria Viking dengan zirah baja-kulit PBR, mantel bulu, perisai Nordik di punggung & suara perang ala God of War.'
   },
   repo_gold: {
     id: 'repo_gold',
     category: 'repo',
-    tag: 'R.E.P.O. EDITION',
-    name: 'R.E.P.O. Golden Semibot',
+    tag: 'VIKING HIGH-POLY',
+    name: 'Valhalla Golden Viking',
     cost: 1,
     accent: '#f5b81d',
     swatch: ['#f5b81d', '#fff3b0', '#22c55e'],
-    desc: 'Semibot berlapis emas murni mengilap dengan mata zamrud neon dan cincin halo emas melayang.'
+    desc: 'Ksatria Viking High-Poly berlapis emas Asgard murni, perisai emas berkilau, aura rune & cincin mahkota halo emas melayang.'
   },
   repo_shadow: {
     id: 'repo_shadow',
     category: 'repo',
-    tag: 'R.E.P.O. EDITION',
-    name: 'R.E.P.O. Phantom Cyber',
+    tag: 'VIKING HIGH-POLY',
+    name: 'Odin Shadow Phantom',
     cost: 1,
     accent: '#00f0ff',
     swatch: ['#151a24', '#00f0ff', '#a855f7'],
-    desc: 'Semibot stealth obsidian gelap dengan visor neon cyan tajam dan antena cyber kembar.'
+    desc: 'Ksatria Viking High-Poly berbaju zirah obsidian gelap dengan visor rune cyan tajam, tanduk kembar berpendar & perisai bayangan.'
   },
   naruto_uzumaki: {
     id: 'naruto_uzumaki',
     category: 'naruto',
-    tag: 'NARUTO',
+    tag: 'NARUTO HIGH-POLY',
     name: 'Naruto Uzumaki',
     cost: 1,
     accent: '#ff7a00',
     swatch: ['#ff7a00', '#ffd23f', '#1c1e24'],
-    desc: 'Rambut kuning runcing, ikat kepala Konoha, jaket oranye-hitam, kumis pipi & aura Chakra Kurama!'
+    desc: 'Armor ksatria High-Poly oranye-hitam, rambut kuning runcing 3D, ikat kepala baja Konoha & pusaran cincin Chakra Kurama!'
   },
   sasuke_uchiha: {
     id: 'sasuke_uchiha',
     category: 'naruto',
-    tag: 'NARUTO',
+    tag: 'NARUTO HIGH-POLY',
     name: 'Sasuke Uchiha',
     cost: 1,
     accent: '#7c3aed',
     swatch: ['#1d2238', '#f1f5f9', '#7c3aed'],
-    desc: 'Rambut gelap tajam, mata Sharingan merah menyala, tunik kerah tinggi, sabuk tali ungu & percikan Chidori!'
+    desc: 'Zirah High-Poly putih-biru gelap, rambut tajam, mata Sharingan menyala, sabuk tali ungu Shimenawa & petir Chidori mengorbit!'
   },
   kakashi_hatake: {
     id: 'kakashi_hatake',
     category: 'naruto',
-    tag: 'NARUTO',
+    tag: 'NARUTO HIGH-POLY',
     name: 'Kakashi Hatake',
     cost: 1,
     accent: '#2e8b57',
     swatch: ['#2e8b57', '#d8dee9', '#1e293b'],
-    desc: 'Rambut perak menjulang, ikat kepala miring menutup satu mata, masker ninja & rompi Jonin Konoha!'
+    desc: 'Armor Jonin High-Poly hijau taktis, rambut perak menjulang, ikat kepala miring, masker ninja & mata Sharingan menyala!'
   },
   itachi_uchiha: {
     id: 'itachi_uchiha',
     category: 'naruto',
-    tag: 'NARUTO',
+    tag: 'NARUTO HIGH-POLY',
     name: 'Itachi Uchiha (Akatsuki)',
     cost: 1,
     accent: '#dc2626',
     swatch: ['#121216', '#dc2626', '#7f1d1d'],
-    desc: 'Jubah hitam Akatsuki berawan merah, ikat kepala tergores, kerah tinggi & mata Mangekyo Sharingan!'
+    desc: 'Jubah ksatria hitam Akatsuki High-Poly berawan merah 3D, ikat kepala tergores, kerah crimson & mata Mangekyo Sharingan!'
   },
   wolverine: {
     id: 'wolverine',
     category: 'xmen',
-    tag: 'X-MEN',
+    tag: 'X-MEN HIGH-POLY',
     name: 'Wolverine (Logan)',
     cost: 1,
     accent: '#facc15',
     swatch: ['#facc15', '#1d4ed8', '#111827'],
-    desc: 'Kostum ikonik kuning-biru bergaris loreng, topeng sayap hitam & 6 Cakar Adamantium di kedua tangan!'
+    desc: 'Zirah kuning-biru High-Poly bergaris loreng, topeng sayap hitam & 6 Cakar Adamantium baja tajam di kedua tangan!'
   },
   cyclops: {
     id: 'cyclops',
     category: 'xmen',
-    tag: 'X-MEN',
+    tag: 'X-MEN HIGH-POLY',
     name: 'Cyclops (Scott Summers)',
     cost: 1,
     accent: '#ef4444',
     swatch: ['#1d4ed8', '#facc15', '#ef4444'],
-    desc: 'Seragam biru-emas X-Men dengan sabuk X merah & Visor Ruby-Quartz menyala sinar optik merah!'
+    desc: 'Armor biru-emas High-Poly X-Men, sabuk selempang emas berlambang X & Visor Ruby-Quartz menyala sinar optik merah!'
   },
   magneto: {
     id: 'magneto',
     category: 'xmen',
-    tag: 'X-MEN',
+    tag: 'X-MEN HIGH-POLY',
     name: 'Magneto',
     cost: 1,
     accent: '#a855f7',
     swatch: ['#991b1b', '#7e22ce', '#cbd5e1'],
-    desc: 'Helm bertanduk merah-ungu legendaris, jubah ungu berkibar & pecahan logam melayang mengorbit!'
+    desc: 'Armor merah-ungu High-Poly, helm bertanduk legendaris Magneto, jubah ungu berkibar & 6 serpihan logam magnetik mengorbit!'
   },
   deadpool: {
     id: 'deadpool',
     category: 'xmen',
-    tag: 'X-MEN',
+    tag: 'X-MEN HIGH-POLY',
     name: 'Deadpool',
     cost: 1,
     accent: '#e11d48',
     swatch: ['#dc2626', '#111827', '#f8fafc'],
-    desc: 'Kostum merah-hitam taktis, mata topeng putih ekspresif & sepasang katana menyilang di punggung!'
+    desc: 'Armor taktis merah-hitam High-Poly, mata topeng putih ekspresif & sepasang Katana 3D menyilang di punggung!'
   }
 };
 

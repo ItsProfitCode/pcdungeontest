@@ -286,6 +286,15 @@ export class AudioSys {
     this.noise({ dur: 0.6, vol: 0.25, filter: 'lowpass', freq: 1800, freqEnd: 100 });
     this.tone({ type: 'sine', freq: 110, freqEnd: 30, dur: 0.5, vol: 0.22 });
   }
+  heliFlight() {
+    // Suara baling-baling helikopter lepas landas & melaju melintasi lautan!
+    for (let i = 0; i < 16; i++) {
+      const delay = i * 0.24;
+      const f = 140 + Math.sin(i * 0.4) * 35;
+      this.noise({ dur: 0.14, vol: 0.11, filter: 'lowpass', freq: 420 + (i % 3) * 80, delay });
+      this.tone({ type: 'triangle', freq: f, freqEnd: 65, dur: 0.14, vol: 0.08, delay });
+    }
+  }
   chest() {
     this.noise({ dur: 0.08, vol: 0.1, filter: 'lowpass', freq: 800 });
     [0, 3, 7, 12, 15].forEach((n, i) => this.tone({ type: 'triangle', freq: midi(67 + n), dur: 0.2, vol: 0.06, delay: 0.1 + i * 0.06 }));

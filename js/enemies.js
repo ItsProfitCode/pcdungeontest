@@ -396,9 +396,8 @@ export class EnemyManager {
   }
 
   update(dt, colliders) {
-    const player = this.game.player;
-    const combat = this.game.combat;
-    const pp = player.pos;
+    const p1 = this.game.player;
+    const p2 = (this.game.coop && this.game.coop.active && this.game.player2) ? this.game.player2 : null;
 
     for (let i = 0; i < this.pool.length; i++) {
       const e = this.pool[i];
@@ -407,6 +406,18 @@ export class EnemyManager {
       if (e.slowT > 0) e.slowT = Math.max(0, e.slowT - dt);
       if (e.attackCd > 0) e.attackCd = Math.max(0, e.attackCd - dt);
 
+      // Pilih target terdekat yang masih hidup (mendukung Co-Op 2P)
+      let targetPlayer = p1;
+      if (p2 && !p2.isDefeated) {
+        if (p1.isDefeated) {
+          targetPlayer = p2;
+        } else {
+          const d1 = (p1.pos.x - e.pos.x) ** 2 + (p1.pos.z - e.pos.z) ** 2;
+          const d2 = (p2.pos.x - e.pos.x) ** 2 + (p2.pos.z - e.pos.z) ** 2;
+          if (d2 < d1) targetPlayer = p2;
+        }
+      }
+      const pp = targetPlayer.pos;
       const dx = pp.x - e.pos.x;
       const dz = pp.z - e.pos.z;
       const dist = Math.hypot(dx, dz);
@@ -425,7 +436,7 @@ export class EnemyManager {
           e.pacBot.rotation.x = 0.68;
         }
         if (e.telegraphT <= 0) {
-          this._executeAttack(e, dx, dz, dist);
+          this._executeAttack(e, dx, dz, dist, targetPlayer);
           e.attackCd = e.cfg.cd;
         }
       } else {
@@ -440,7 +451,7 @@ export class EnemyManager {
         // Gerak & kejar
         let moveX = 0;
         let moveZ = 0;
-        if (e.aggro && !player.isDefeated) {
+        if (e.aggro && !targetPlayer.isDefeated) {
           e.facing = Math.atan2(dx, dz);
           e.root.rotation.y = e.facing;
           const idealRange = e.cfg.ranged ? Math.max(4.5, e.cfg.range * 0.72) : (e.cfg.range - 0.35);
@@ -521,13 +532,21 @@ export class EnemyManager {
     }
   }
 
-  _executeAttack(e, dx, dz, dist) {
+  _executeAttack(e, dx, dz, dist, targetPlayer = null) {
     const combat = this.game.combat;
-    const player = this.game.player;
+    const p1 = this.game.player;
+    const p2 = (this.game.coop && this.game.coop.active && this.game.player2) ? this.game.player2 : null;
+    const tp = targetPlayer || p1;
+    const hitPlayer = (pl) => {
+      if (!pl || pl.isDefeated) return;
+      if (pl === p2) combat.damagePlayer2(e.dmg, e.pos);
+      else combat.damagePlayer(e.dmg, e.pos);
+    };
+
     if (e.cfg.ranged) {
       this.game.audio.enemyShoot();
       const origin = e.pos.clone().add(new THREE.Vector3(0, e.cfg.flying ? 1.5 : 1.25, 0));
-      const target = player.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
+      const target = tp.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
       const dir = target.sub(origin).normalize();
       combat.spawnProjectile({
         pos: origin,
@@ -542,16 +561,24 @@ export class EnemyManager {
         scaleZ: 1.4,
         life: 2.6
       });
-      if (e.cfg.aoe && dist <= e.cfg.aoe) {
-        combat.spawnShockwave(e.pos, e.cfg.aoe, 0xff4a22, 0.3);
-        combat.damagePlayer(e.dmg, e.pos);
+      if (e.cfg.aoe) {
+        const d1 = Math.hypot(p1.pos.x - e.pos.x, p1.pos.z - e.pos.z);
+        const d2 = p2 ? Math.hypot(p2.pos.x - e.pos.x, p2.pos.z - e.pos.z) : Infinity;
+        if (d1 <= e.cfg.aoe || d2 <= e.cfg.aoe) {
+          combat.spawnShockwave(e.pos, e.cfg.aoe, 0xff4a22, 0.3);
+          if (d1 <= e.cfg.aoe) hitPlayer(p1);
+          if (p2 && d2 <= e.cfg.aoe) hitPlayer(p2);
+        }
       }
     } else {
       this.game.audio.enemyAttack();
       const hitRange = e.cfg.aoe || (e.cfg.range + 0.65);
-      if (e.cfg.aoe) combat.spawnShockwave(e.pos, e.cfg.aoe, e.cfg.accent, 0.3);
-      if (dist <= hitRange) {
-        combat.damagePlayer(e.dmg, e.pos);
+      if (e.cfg.aoe) {
+        combat.spawnShockwave(e.pos, e.cfg.aoe, e.cfg.accent, 0.3);
+        if (Math.hypot(p1.pos.x - e.pos.x, p1.pos.z - e.pos.z) <= hitRange) hitPlayer(p1);
+        if (p2 && Math.hypot(p2.pos.x - e.pos.x, p2.pos.z - e.pos.z) <= hitRange) hitPlayer(p2);
+      } else if (dist <= hitRange) {
+        hitPlayer(tp);
       }
     }
   }

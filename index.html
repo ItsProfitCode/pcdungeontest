@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>STEAL A PC 3D</title>
+  <title>STEAL A PC</title>
   <link rel="icon" type="image/x-icon" href="app/icon.ico">
   <link rel="stylesheet" href="style.css">
   <script>
@@ -49,7 +49,7 @@
   <div id="webgl-error" class="screen hidden">
     <div class="panel error-panel">
       <h2>WebGL Tidak Tersedia</h2>
-      <p>Browser atau perangkatmu tidak mendukung WebGL, sehingga <b>STEAL A PC 3D</b> tidak bisa dijalankan.</p>
+      <p>Browser atau perangkatmu tidak mendukung WebGL, sehingga <b>STEAL A PC</b> tidak bisa dijalankan.</p>
       <p>Coba gunakan Chrome, Edge, atau Firefox versi terbaru, lalu aktifkan <i>akselerasi perangkat keras</i> di pengaturan browser.</p>
     </div>
   </div>
@@ -69,7 +69,7 @@
 
   <!-- LOADING -->
   <div id="loading" class="screen">
-    <div class="logo">STEAL A PC <span>3D</span></div>
+    <div class="logo">STEAL A <span>PC</span></div>
     <div class="loadbar"><div id="load-fill"></div></div>
     <div id="load-tip" class="tip">Memuat Binusian Lab...</div>
   </div>
@@ -77,13 +77,12 @@
   <!-- MENU UTAMA -->
   <div id="menu" class="screen hidden">
     <div class="menu-card">
-      <div class="logo big">STEAL A PC <span>3D</span></div>
+      <div class="logo big">STEAL A <span>PC</span></div>
       <div class="subtitle">Rebut komponen dari Silicon Realm. Rakit PC impian.</div>
       <button id="btn-start" class="btn primary">Mulai</button>
       <button id="btn-continue" class="btn">Lanjutkan</button>
-      <button id="btn-fullscreen" class="btn">Layar Penuh (F11)</button>
+      <button id="btn-coop" class="btn coop-btn">Co-Op Split Screen (2P)</button>
       <button id="btn-controls" class="btn">Kontrol</button>
-      <button id="btn-reset" class="btn danger">Hapus Semua Save</button>
       <div class="version">v2.0 &bull; Three.js r160</div>
     </div>
   </div>
@@ -120,6 +119,61 @@
     </div>
   </div>
 
+  <!-- LOBBY OFFLINE CO-OP SPLIT SCREEN (2P) -->
+  <div id="coop-modal" class="screen hidden">
+    <div class="panel wide">
+      <div class="panel-head">
+        <h2>Offline Co-Op Split Screen (2P)</h2>
+        <button id="btn-coop-cancel" class="btn small-btn">Kembali</button>
+      </div>
+      <p class="save-sub" style="margin-top:0">Main berdua di 1 layar (Kiri = Player 1, Kanan = Player 2) dalam dunia, dungeon, &amp; raid yang sama!</p>
+      <div class="coop-top-row">
+        <div class="coop-field">
+          <label for="coop-save-select">Data Save</label>
+          <select id="coop-save-select"></select>
+        </div>
+        <div class="coop-field">
+          <label for="coop-mode">Mode Kontrol 2P</label>
+          <select id="coop-mode">
+            <option value="kbm_pad">P1: Keyboard+Mouse &bull; P2: Controller #1 (atau Panah)</option>
+            <option value="dual_kbd">1 Keyboard Berdua (P1: WASD+Mouse &bull; P2: Panah+J/L/U/O/N)</option>
+            <option value="dual_pad">2 Controller (P1: Pad #1 &bull; P2: Pad #2)</option>
+          </select>
+        </div>
+      </div>
+      <div id="coop-pad-status" class="coop-pad-status">Controller terdeteksi: 0 (tekan tombol di stik agar terbaca)</div>
+      <div class="coop-grid">
+        <div class="coop-card p1">
+          <div class="coop-card-title"><span class="coop-badge p1">P1</span> LAYAR KIRI</div>
+          <div class="coop-field">
+            <label for="coop-p1-role">Role Player 1</label>
+            <select id="coop-p1-role"></select>
+          </div>
+          <div class="coop-field">
+            <label for="coop-p1-skin">Skin Player 1</label>
+            <select id="coop-p1-skin"></select>
+          </div>
+          <div id="coop-p1-hint" class="coop-hint"></div>
+        </div>
+        <div class="coop-card p2">
+          <div class="coop-card-title"><span class="coop-badge p2">P2</span> LAYAR KANAN</div>
+          <div class="coop-field">
+            <label for="coop-p2-role">Role Player 2</label>
+            <select id="coop-p2-role"></select>
+          </div>
+          <div class="coop-field">
+            <label for="coop-p2-skin">Skin Player 2</label>
+            <select id="coop-p2-skin"></select>
+          </div>
+          <div id="coop-p2-hint" class="coop-hint"></div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <button id="btn-coop-start" class="btn primary">Mulai Co-Op Split Screen!</button>
+      </div>
+    </div>
+  </div>
+
   <!-- KONTROL -->
   <div id="controls-panel" class="screen hidden">
     <div class="panel">
@@ -141,6 +195,7 @@
           <tr><td><kbd>I</kbd></td><td><kbd>View</kbd> / <kbd>Share</kbd></td><td>Inventori &amp; perlengkapan</td></tr>
           <tr><td><kbd>K</kbd></td><td>&mdash;</td><td>Buka Katalog Skin (R.E.P.O. / Naruto / X-Men)</td></tr>
           <tr><td><kbd>C</kbd> / <kbd>M</kbd> / <kbd>ESC</kbd></td><td><kbd>Options</kbd> / <kbd>B</kbd></td><td>Kunci kamera / Mute / Pause &amp; Kembali</td></tr>
+          <tr><td><kbd>&#8593;&#8595;&#8592;&#8594;</kbd> <kbd>J</kbd><kbd>L</kbd> <kbd>N</kbd>/<kbd>/</kbd> <kbd>U</kbd><kbd>O</kbd> <kbd>P</kbd></td><td><kbd>Pad #2</kbd></td><td><b>Co-Op P2 (1 Keyboard)</b>: Gerak, Kamera, Serang, Skill 1/2, Interaksi, <kbd>R-Shift</kbd> Lompat</td></tr>
         </table>
       </div>
       <button id="btn-controls-close" class="btn primary">Kembali</button>
@@ -168,7 +223,7 @@
   <!-- HUD -->
   <div id="hud" class="hidden">
     <div class="hud-tl">
-      <div class="role-badge"><span id="hud-role-dot" class="dot"></span><span id="hud-role">Assassin</span></div>
+      <div class="role-badge"><span class="coop-mini p1 p1-only">P1</span><span id="hud-role-dot" class="dot"></span><span id="hud-role">Assassin</span></div>
       <div class="bar hp">
         <div class="lag" id="hp-lag"></div>
         <div class="fill" id="hp-fill"></div>
@@ -220,6 +275,30 @@
       <span class="ch-dot"></span>
     </div>
     <div id="lock-hint" class="lock-hint hidden">Klik layar untuk mengunci mouse &bull; atau tahan klik &amp; geser</div>
+    <div id="coop-divider" class="hidden"></div>
+    <div id="p2-hud" class="p2-hud hidden">
+      <div class="role-badge p2-badge"><span class="coop-mini p2">P2</span><span id="p2-role-dot" class="dot"></span><span id="p2-role">Blades of Chaos</span></div>
+      <div class="bar hp">
+        <div class="fill" id="p2-hp-fill"></div>
+        <span class="bar-text" id="p2-hp-text">100 / 100</span>
+      </div>
+      <div class="bar st">
+        <div class="fill" id="p2-st-fill"></div>
+        <span class="bar-text small">STAMINA P2</span>
+      </div>
+      <div id="p2-status" class="p2-status hidden"></div>
+    </div>
+    <div id="p2-skills" class="p2-skills hidden">
+      <div class="skill">
+        <div class="skill-ring p2-ring" id="p2-skill-ring"><span class="key" id="p2-skill-key">U</span><span id="p2-skill-cd" class="p2-cd"></span></div>
+        <div id="p2-skill-name" class="skill-name">Skill 1</div>
+      </div>
+      <div class="skill">
+        <div class="skill-ring p2-ring" id="p2-skill2-ring"><span class="key" id="p2-skill2-key">O</span><span id="p2-skill2-cd" class="p2-cd"></span></div>
+        <div id="p2-skill2-name" class="skill-name">Skill 2</div>
+      </div>
+    </div>
+    <div id="p2-prompt" class="p2-prompt hidden"></div>
     <div id="damage-layer"></div>
   </div>
 

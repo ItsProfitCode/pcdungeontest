@@ -57,6 +57,8 @@ export class Input {
     this.gpDescendDown = false;
     this.gpPrev = new Array(20).fill(false);
     this.onGamepadChange = null;
+    this.ignoreArrowKeys = false; // aktif saat Co-Op agar tombol Panah & ShiftRight khusus untuk P2
+    this.gamepadSlot = null;      // null = bebas (solo), -1 = nonaktif (kbm_pad P1), 0 = Gamepad #1 (dual_pad P1)
     this._lastMouseX = this.mouseX;
     this._lastMouseY = this.mouseY;
 
@@ -140,19 +142,39 @@ export class Input {
   }
 
   pollGamepad(dt) {
+    if (this.gamepadSlot === -1) {
+      this.gpMoveX = 0; this.gpMoveY = 0;
+      this.gpLookX = 0; this.gpLookY = 0;
+      this.gpAttack = false; this.gpLT = false; this.gpSprint = false;
+      this.activeDevice = 'kbm';
+      return;
+    }
     if (!navigator.getGamepads) return;
     const pads = navigator.getGamepads();
-    let gp = (this.gpIndex >= 0 && pads[this.gpIndex]) ? pads[this.gpIndex] : null;
-    if (!gp) {
-      for (let i = 0; i < pads.length; i++) {
-        if (pads[i] && pads[i].connected) { gp = pads[i]; break; }
-      }
-      if (gp && !this.gpConnected) {
-        this.gpConnected = true;
+    let gp = null;
+    if (this.gamepadSlot !== null) {
+      const connected = [];
+      for (let i = 0; i < pads.length; i++) if (pads[i] && pads[i].connected) connected.push(pads[i]);
+      gp = connected[this.gamepadSlot] || null;
+      if (gp) {
         this.gpIndex = gp.index;
+        this.gpConnected = true;
         this.gpType = /playstation|dualshock|dualsense|sony|054c|wireless controller/i.test(gp.id) ? 'ps' : 'xbox';
         this.gpName = this.gpType === 'ps' ? 'PlayStation' : 'Xbox';
-        if (this.onGamepadChange) this.onGamepadChange(true, this.gpName, gp.id);
+      }
+    } else {
+      gp = (this.gpIndex >= 0 && pads[this.gpIndex]) ? pads[this.gpIndex] : null;
+      if (!gp) {
+        for (let i = 0; i < pads.length; i++) {
+          if (pads[i] && pads[i].connected) { gp = pads[i]; break; }
+        }
+        if (gp && !this.gpConnected) {
+          this.gpConnected = true;
+          this.gpIndex = gp.index;
+          this.gpType = /playstation|dualshock|dualsense|sony|054c|wireless controller/i.test(gp.id) ? 'ps' : 'xbox';
+          this.gpName = this.gpType === 'ps' ? 'PlayStation' : 'Xbox';
+          if (this.onGamepadChange) this.onGamepadChange(true, this.gpName, gp.id);
+        }
       }
     }
     if (!gp || !gp.connected) {
@@ -238,7 +260,12 @@ export class Input {
     this.gpLT = false;
     this.gpSprint = false;
   }
-  down(code) { return this.keys.has(code); }
+  down(code) {
+    if (this.ignoreArrowKeys && (code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight' || code === 'ShiftRight')) {
+      return false;
+    }
+    return this.keys.has(code);
+  }
   wasPressed(code) { return this.pressed.has(code); }
   endFrame() {
     this.dx = 0;
@@ -250,6 +277,181 @@ export class Input {
     this.wheel = 0;
     this.pressed.clear();
     this.clicked = false;
+  }
+}
+
+// ===================== INPUT KHUSUS PLAYER 2 (OFFLINE CO-OP SPLIT SCREEN) =====================
+export class Player2Input {
+  constructor(p1Input) {
+    this.p1 = p1Input; // berbagi listener keyboard window tanpa bentrok tombol!
+    this.pressed = new Set();
+    this.gpPrev = new Array(20).fill(false);
+    this.gpMoveX = 0;
+    this.gpMoveY = 0;
+    this.gpLookX = 0;
+    this.gpLookY = 0;
+    this.gpAttack = false;
+    this.gpLT = false;
+    this.gpSprint = false;
+    this.gpJumpDown = false;
+    this.gpDescendDown = false;
+    this.gpIndex = -1;
+    this.gpConnected = false;
+    this.gpType = 'xbox';
+    this.activeDevice = 'kbm';
+    this.wheel = 0;
+    this.dx = 0;
+    this.dy = 0;
+    this.rightDx = 0;
+    this.rightDy = 0;
+    this.lockDx = 0;
+    this.lockDy = 0;
+    this.locked = false;
+    this.mouseDown = false;
+    this.rightDown = false;
+    this.mode = 'kbm_pad'; // 'kbm_pad' | 'dual_kbd' | 'dual_pad'
+  }
+
+  _stickCurve(x, y, dead = 0.16) {
+    const m = Math.hypot(x, y);
+    if (m <= dead) return [0, 0];
+    const norm = Math.min(1, (m - dead) / (1 - dead));
+    const curved = Math.pow(norm, 1.35);
+    return [(x / m) * curved, (y / m) * curved];
+  }
+
+  poll(dt) {
+    const rawKeys = this.p1.keys;
+    const rawPressed = this.p1.pressed;
+    this.gpMoveX = 0;
+    this.gpMoveY = 0;
+    this.gpLookX = 0;
+    this.gpLookY = 0;
+    this.gpAttack = false;
+    this.gpLT = false;
+    this.gpJumpDown = false;
+    this.gpDescendDown = false;
+
+    const allowKbd = this.mode === 'dual_kbd' || this.mode === 'kbm_pad';
+    if (allowKbd) {
+      if (rawKeys.has('KeyJ')) this.gpLookX -= 0.85;
+      if (rawKeys.has('KeyL')) this.gpLookX += 0.85;
+      if (rawKeys.has('Slash') || rawKeys.has('Period') || rawKeys.has('Numpad0') || rawKeys.has('KeyN')) {
+        this.gpAttack = true;
+      }
+      if (rawPressed.has('ShiftRight') || rawPressed.has('Enter')) this.pressed.add('Space');
+      if (rawPressed.has('ArrowLeft')) this.pressed.add('ArrowLeft');
+      if (rawPressed.has('ArrowRight')) this.pressed.add('ArrowRight');
+      if (rawPressed.has('KeyU')) this.pressed.add('KeyQ');
+      if (rawPressed.has('KeyO')) this.pressed.add('KeyF');
+      if (rawPressed.has('KeyP') || rawPressed.has('Backspace')) this.pressed.add('KeyE');
+      if (rawPressed.has('BracketLeft')) this.pressed.add('KeyV');
+      if (rawPressed.has('BracketRight')) this.pressed.add('KeyR');
+      if (rawKeys.has('Semicolon')) this.gpSprint = true;
+      else if (this.activeDevice === 'kbm') this.gpSprint = false;
+      if (rawKeys.has('ArrowUp') || rawKeys.has('ArrowDown') || rawKeys.has('ArrowLeft') || rawKeys.has('ArrowRight') || rawKeys.has('KeyJ') || rawKeys.has('KeyL')) {
+        this.activeDevice = 'kbm';
+      }
+    }
+
+    // Baca Controller Xbox / PS untuk Player 2 (Gamepad #1 pada kbm_pad, Gamepad #2 pada dual_pad)
+    const wantSlot = this.mode === 'dual_pad' ? 1 : this.mode === 'kbm_pad' ? 0 : -1;
+    if (wantSlot >= 0 && navigator.getGamepads) {
+      const pads = navigator.getGamepads();
+      const connected = [];
+      for (let i = 0; i < pads.length; i++) if (pads[i] && pads[i].connected) connected.push(pads[i]);
+      const gp = connected[wantSlot] || null;
+      if (gp) {
+        this.gpConnected = true;
+        this.gpIndex = gp.index;
+        this.gpType = /playstation|dualshock|dualsense|sony|054c|wireless controller/i.test(gp.id) ? 'ps' : 'xbox';
+        const [lx, ly] = this._stickCurve(gp.axes[0] || 0, gp.axes[1] || 0, 0.16);
+        const [rx, ry] = this._stickCurve(gp.axes[2] || 0, gp.axes[3] || 0, 0.15);
+        this.gpMoveX = lx;
+        this.gpMoveY = ly;
+        if (Math.abs(rx) > 0.01) this.gpLookX = rx;
+        if (Math.abs(ry) > 0.01) this.gpLookY = ry;
+
+        const btns = gp.buttons || [];
+        const btnDown = (idx) => !!(btns[idx] && (btns[idx].pressed || btns[idx].value > 0.35));
+        let anyPad = Math.hypot(lx, ly) > 0.2 || Math.hypot(rx, ry) > 0.2;
+        const mapEdge = [
+          [0, 'Space'],
+          [2, 'KeyR'],
+          [3, 'KeyE'],
+          [4, 'KeyQ'],
+          [5, 'KeyF'],
+          [11, 'KeyV']
+        ];
+        for (let i = 0; i < Math.min(20, btns.length); i++) {
+          const cur = btnDown(i);
+          if (cur) anyPad = true;
+          const edge = cur && !this.gpPrev[i];
+          if (edge) {
+            if (i === 10) this.gpSprint = !this.gpSprint;
+            for (let m = 0; m < mapEdge.length; m++) {
+              if (mapEdge[m][0] === i) this.pressed.add(mapEdge[m][1]);
+            }
+          }
+          this.gpPrev[i] = cur;
+        }
+        if (Math.hypot(lx, ly) < 0.22 && this.activeDevice !== 'kbm') this.gpSprint = false;
+        this.gpJumpDown = btnDown(0);
+        this.gpDescendDown = btnDown(1);
+        this.gpLT = btnDown(6);
+        if (btnDown(7)) this.gpAttack = true;
+        if (btnDown(12)) this.wheel -= 420 * dt;
+        if (btnDown(13)) this.wheel += 420 * dt;
+        if (anyPad) this.activeDevice = this.gpType;
+      } else {
+        this.gpConnected = false;
+        this.gpIndex = -1;
+      }
+    }
+  }
+
+  down(code) {
+    const allowKbd = this.mode === 'dual_kbd' || this.mode === 'kbm_pad';
+    if (!allowKbd) return false;
+    const k = this.p1.keys;
+    if (code === 'KeyW' || code === 'ArrowUp') return k.has('ArrowUp');
+    if (code === 'KeyS' || code === 'ArrowDown') return k.has('ArrowDown');
+    if (code === 'KeyD' || code === 'ArrowRight') return k.has('ArrowRight');
+    if (code === 'KeyA' || code === 'ArrowLeft') return k.has('ArrowLeft');
+    if (code === 'ShiftLeft' || code === 'ShiftRight') return k.has('Semicolon');
+    if (code === 'Space') return k.has('ShiftRight') || k.has('Enter');
+    return false;
+  }
+
+  wasPressed(code) { return this.pressed.has(code); }
+
+  rumble(durationMs = 120, weak = 0.35, strong = 0.65) {
+    if (this.activeDevice === 'kbm' || !this.gpConnected || !navigator.getGamepads) return;
+    try {
+      const gp = navigator.getGamepads()[this.gpIndex];
+      const act = gp && gp.vibrationActuator;
+      if (act && act.playEffect) {
+        act.playEffect('dual-rumble', {
+          startDelay: 0,
+          duration: durationMs,
+          weakMagnitude: Math.min(1, weak),
+          strongMagnitude: Math.min(1, strong)
+        });
+      }
+    } catch (e) { /* abaikan */ }
+  }
+
+  releaseAll() {
+    this.pressed.clear();
+    this.gpAttack = false;
+    this.gpSprint = false;
+    this.gpMoveX = 0; this.gpMoveY = 0;
+    this.gpLookX = 0; this.gpLookY = 0;
+  }
+
+  endFrame() {
+    this.wheel = 0;
+    this.pressed.clear();
   }
 }
 

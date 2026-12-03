@@ -1,4 +1,4 @@
-// Launcher.cs — Aplikasi Desktop Windows mandiri untuk STEAL A PC 3D (tanpa jendela konsol, server lokal otomatis, jendela game khusus).
+// Launcher.cs — Aplikasi Desktop Windows mandiri untuk STEAL A PC (tanpa jendela konsol, server lokal otomatis, jendela game khusus).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -44,8 +44,8 @@ namespace StealAPC3D
                 if (!createdNew)
                 {
                     MessageBox.Show(
-                        "STEAL A PC 3D sudah sedang berjalan!",
-                        "STEAL A PC 3D",
+                        "STEAL A PC sudah sedang berjalan!",
+                        "STEAL A PC",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information
                     );
@@ -57,7 +57,7 @@ namespace StealAPC3D
                 {
                     MessageBox.Show(
                         "File index.html tidak ditemukan di folder:\n" + _rootDir + "\n\nPastikan StealAPC3D.exe berada di folder game yang sama dengan index.html.",
-                        "STEAL A PC 3D",
+                        "STEAL A PC",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );
@@ -69,7 +69,7 @@ namespace StealAPC3D
                 {
                     MessageBox.Show(
                         "Gagal memulai server lokal untuk menjalankan game.",
-                        "STEAL A PC 3D",
+                        "STEAL A PC",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );
@@ -119,7 +119,7 @@ namespace StealAPC3D
                         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
                         MessageBox.Show(
                             "Game dibuka di browser default.\nKlik OK setelah selesai bermain untuk menutup server lokal.",
-                            "STEAL A PC 3D",
+                            "STEAL A PC",
                             MessageBoxButtons.OK,
                             MessageBoxIcon.Information
                         );
@@ -129,7 +129,7 @@ namespace StealAPC3D
                 {
                     MessageBox.Show(
                         "Terjadi kesalahan saat membuka aplikasi:\n" + ex.Message,
-                        "STEAL A PC 3D",
+                        "STEAL A PC",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );

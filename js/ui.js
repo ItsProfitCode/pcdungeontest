@@ -23,15 +23,21 @@ export const TIPS = [
 ];
 
 const IDS = [
-  'webgl-error', 'fatal-error', 'fatal-text', 'loading', 'load-fill', 'load-tip', 'menu', 'btn-start', 'btn-continue',
+  'webgl-error', 'fatal-error', 'fatal-text', 'loading', 'load-fill', 'load-tip', 'menu', 'btn-start', 'btn-continue', 'btn-coop',
   'newsave-modal', 'newsave-name', 'newsave-err', 'newsave-slots', 'newsave-warn', 'btn-newsave-go', 'btn-newsave-cancel',
   'load-modal', 'load-list', 'btn-load-close',
-  'btn-fullscreen', 'btn-controls', 'btn-reset', 'controls-panel', 'btn-controls-close', 'confirm', 'confirm-title', 'confirm-text',
+  'coop-modal', 'coop-save-select', 'coop-mode', 'coop-pad-status',
+  'coop-p1-role', 'coop-p1-skin', 'coop-p1-hint', 'coop-p2-role', 'coop-p2-skin', 'coop-p2-hint',
+  'btn-coop-start', 'btn-coop-cancel',
+  'btn-controls', 'controls-panel', 'btn-controls-close', 'confirm', 'confirm-title', 'confirm-text',
   'confirm-yes', 'confirm-no', 'intro', 'intro-crawl', 'hud', 'hud-role-dot', 'hud-role', 'hp-lag', 'hp-fill',
   'hp-text', 'st-fill', 'hud-lives', 'cuda-val', 'cuda-rate', 'scrap-val', 'hud-crystal-box', 'crystal-val', 'gen-val', 'objective', 'obj-text',
   'bossbar', 'boss-name', 'boss-lag', 'boss-fill', 'skill-ring', 'skill-cd-text', 'skill-name',
   'skill2-ring', 'skill2-cd-text', 'skill2-name', 'hot-1', 'hot-2',
   'hot-3', 'hot-1-count', 'hot-2-count', 'hot-3-count', 'ammo', 'buffs', 'crosshair', 'lock-hint', 'damage-layer',
+  'coop-divider', 'p2-hud', 'p2-role-dot', 'p2-role', 'p2-hp-fill', 'p2-hp-text', 'p2-st-fill', 'p2-status',
+  'p2-skills', 'p2-skill-ring', 'p2-skill-key', 'p2-skill-cd', 'p2-skill-name',
+  'p2-skill2-ring', 'p2-skill2-key', 'p2-skill2-cd', 'p2-skill2-name', 'p2-prompt',
   'prompt', 'dialog-bubble', 'dialog-who', 'dialog-text', 'popups', 'toasts', 'pause', 'pause-save-name', 'set-sens', 'set-sens-val',
   'set-vol', 'set-vol-val', 'set-quality', 'set-mute', 'pause-resume', 'pause-fullscreen', 'pause-controls', 'pause-menu', 'fade',
   'inv-modal', 'inv-close', 'inv-stats', 'inv-equipped', 'inv-count', 'inv-bag',
@@ -418,6 +424,62 @@ export class UI {
       this.el.ammo.textContent = v;
       this.el.ammo.classList.toggle('hidden', !v);
     });
+  }
+
+  // ---------- HUD Co-Op Split Screen (Player 2) ----------
+  setCoopMode(active) {
+    const on = !!active;
+    if (this._coopShown === on) return;
+    this._coopShown = on;
+    document.body.classList.toggle('coop-active', on);
+    this.el['coop-divider'].classList.toggle('hidden', !on);
+    this.el['p2-hud'].classList.toggle('hidden', !on);
+    this.el['p2-skills'].classList.toggle('hidden', !on);
+    if (!on) {
+      this.el['p2-prompt'].classList.add('hidden');
+      this.p2PromptText = null;
+    }
+  }
+
+  updateP2HUD(s) {
+    const hpT = s.maxHp > 0 ? Math.max(0, Math.min(1, s.hp / s.maxHp)) : 0;
+    this._set('p2hpw', (hpT * 100).toFixed(1), (v) => { this.el['p2-hp-fill'].style.width = v + '%'; });
+    this._set('p2hpt', `${Math.ceil(s.hp)} / ${s.maxHp}`, (v) => { this.el['p2-hp-text'].textContent = v; });
+    this._set('p2hplow', hpT < 0.3, (v) => { this.el['p2-hp-fill'].parentNode.classList.toggle('low', v); });
+    this._set('p2stw', Math.round(Math.max(0, Math.min(100, s.stamina))), (v) => { this.el['p2-st-fill'].style.width = v + '%'; });
+    this._set('p2role', s.roleName, (v) => { this.el['p2-role'].textContent = v; });
+    this._set('p2rolec', s.roleColor, (v) => { this.el['p2-role-dot'].style.background = v; });
+    this._set('p2stat', s.statusText || '', (v) => {
+      this.el['p2-status'].textContent = v;
+      this.el['p2-status'].classList.toggle('hidden', !v);
+    });
+    this._set('p2skn', s.skillName, (v) => { this.el['p2-skill-name'].textContent = v; });
+    this._set('p2skp', Math.round((s.skillFrac || 0) * 100), (v) => { this.el['p2-skill-ring'].style.setProperty('--p', String(v)); });
+    this._set('p2skt', s.skillText || '', (v) => { this.el['p2-skill-cd'].textContent = v; });
+    this._set('p2sk2n', s.skill2Name, (v) => { this.el['p2-skill2-name'].textContent = v; });
+    this._set('p2sk2p', Math.round((s.skill2Frac || 0) * 100), (v) => { this.el['p2-skill2-ring'].style.setProperty('--p', String(v)); });
+    this._set('p2sk2t', s.skill2Text || '', (v) => { this.el['p2-skill2-cd'].textContent = v; });
+    this._set('p2dev', s.device || 'kbm', (dev) => {
+      this.el['p2-skill-key'].textContent = dev === 'ps' ? 'L1' : dev === 'xbox' ? 'LB' : 'U';
+      this.el['p2-skill2-key'].textContent = dev === 'ps' ? 'R1' : dev === 'xbox' ? 'RB' : 'O';
+    });
+  }
+
+  setP2Prompt(text, dev = 'kbm') {
+    const sig = (text || '') + '|' + dev;
+    if (sig === this.p2PromptText) return;
+    this.p2PromptText = sig;
+    const el = this.el['p2-prompt'];
+    if (!text) { el.classList.add('hidden'); return; }
+    const m = /^\[(\w+)\]\s*(.*)$/.exec(text);
+    if (m) {
+      let btn = m[1];
+      if (btn === 'E') btn = dev === 'ps' ? '\u25B3' : dev === 'xbox' ? 'Y' : 'P';
+      el.innerHTML = `<span class="k">${escapeHtml(btn)}</span>${escapeHtml(m[2])}`;
+    } else {
+      el.textContent = text;
+    }
+    el.classList.remove('hidden');
   }
 
   // ---------- Boss Bar & Overlays ----------

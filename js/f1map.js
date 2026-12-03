@@ -345,15 +345,31 @@ export class F1MuseumWorld {
     this.pacTargets = [];
     this.time = 0;
 
-    this.selectedTeamIdx = 0; // Default: Scuderia Ferrari!
-    this.running = false;     // true saat sedang main F1 Temple Run!
-    this.laneIdx = 1;         // 0 (kiri -4.2), 1 (tengah 0), 2 (kanan +4.2)
+    this.selectedTeamIdx = 0;  // Default P1: Scuderia Ferrari!
+    this.selectedTeamIdx2 = 1; // Default P2: Mercedes-AMG Petronas!
+    this.running = false;      // true saat sedang main F1 Temple Run!
+    this.laneIdx = 1;          // 0 (kiri -4.2), 1 (tengah 0), 2 (kanan +4.2)
     this.carX = 0;
     this.carY = 0;
     this.carVy = 0;
+    this.carZOff = 0;
     this.carSpeed = 30;
     this.nitro = false;
+    // State Mobil F1 Player 2 (Co-Op Split Screen!)
+    this.laneIdx2 = 2;
+    this.carX2 = LANES[2];
+    this.carY2 = 0;
+    this.carVy2 = 0;
+    this.carZOff2 = 0;
+    this.nitro2 = false;
+    this.laneCd2 = 0;
+    this.driveCar2 = null;
+    this.p1CarTag = null;
+    this.p2CarTag = null;
+
     this.smashed = 0;
+    this.smashedP1 = 0;
+    this.smashedP2 = 0;
     this.combo = 0;
     this.score = 0;
     this.runCuda = 0;
@@ -361,6 +377,7 @@ export class F1MuseumWorld {
     this.spawnTimer = 0;
     this.laneCd = 0;
     this.driveCar = null;
+    this.gateLbl = null;
 
     this.spawn = new THREE.Vector3(0, 0, 22);
     this.spawnYaw = Math.PI;
@@ -374,6 +391,7 @@ export class F1MuseumWorld {
     this._buildTempleRunTrack();
     this._buildReturnPortal();
     this._rebuildDriveCar();
+    this._rebuildDriveCar2();
   }
 
   _buildMaterials() {
@@ -485,6 +503,7 @@ export class F1MuseumWorld {
     const banner = new THREE.Mesh(new THREE.PlaneGeometry(24, 6), new THREE.MeshBasicMaterial({ map: titleTex }));
     banner.position.set(0, 10.2, -17.6);
     this.group.add(banner);
+    this.museumBanner = banner;
   }
 
   _buildTeamExhibits() {
@@ -532,16 +551,23 @@ export class F1MuseumWorld {
       sign.rotation.y = wallDir < 0 ? Math.PI / 2 : -Math.PI / 2;
       g.add(sign);
 
-      const activeBadge = makeLabelSprite(['MOBIL TERPILIH'], { bg: '#76b900', accent: '#ffffff', titleColor: '#ffffff', lineHeight: 0.34 });
+      const activeBadge = makeLabelSprite(['MOBIL P1'], { bg: '#76b900', accent: '#ffffff', titleColor: '#ffffff', lineHeight: 0.34 });
       activeBadge.position.set(0, 3.4, 0);
       activeBadge.visible = idx === this.selectedTeamIdx;
       g.add(activeBadge);
 
+      const p2Badge = makeLabelSprite(['MOBIL P2'], { bg: '#0284c7', accent: '#ffffff', titleColor: '#ffffff', lineHeight: 0.34 });
+      p2Badge.position.set(0, 4.15, 0);
+      p2Badge.visible = !!(this.game.coop && this.game.coop.active && idx === this.selectedTeamIdx2);
+      g.add(p2Badge);
+
       this.colliders.push(new THREE.Box3(new THREE.Vector3(px - 3.6, 0, pz - 3.6), new THREE.Vector3(px + 3.6, 2.2, pz + 3.6)));
-      this.exhibits.push({ idx, team, turntable, activeBadge, accentMat });
+      this.exhibits.push({ idx, team, turntable, activeBadge, p2Badge, accentMat });
 
       this.interactables.push({
         id: 'f1-team-' + team.id,
+        teamIdx: idx,
+        team,
         pos: new THREE.Vector3(px - wallDir * 4.8, 0, pz),
         radius: 3.4,
         label: () => (this.selectedTeamIdx === idx ? `${team.name} sudah terpilih untuk balapan!` : `[E] Pilih Mobil F1: ${team.name} (#${team.num})`),
@@ -551,7 +577,7 @@ export class F1MuseumWorld {
           this.exhibits.forEach((ex) => { ex.activeBadge.visible = ex.idx === idx; });
           this.game.audio.roleSelect();
           this.game.ui.popup({
-            kicker: 'MOBIL F1 DIPILIH',
+            kicker: 'MOBIL F1 P1 DIPILIH',
             title: team.name,
             sub: `Sasis ${team.chassis} \u2022 Siap dipakai di F1 Temple Run!`,
             color: team.css
@@ -620,6 +646,7 @@ export class F1MuseumWorld {
     });
     gateLbl.position.set(0, 5.4, -17.2);
     this.group.add(gateLbl);
+    this.gateLbl = gateLbl;
 
     // Pembatas tak terlihat saat belum mulai balapan agar pemain tidak jalan kaki jauh ke lintasan
     this.gateBlocker = new THREE.Box3(new THREE.Vector3(-9, 0, -20.5), new THREE.Vector3(9, 8, -18.5));
@@ -629,7 +656,12 @@ export class F1MuseumWorld {
       id: 'f1-start-run',
       pos: new THREE.Vector3(0, 0, -15.5),
       radius: 4.5,
-      label: () => `[E] Mulai F1 Temple Run (${F1_TEAMS[this.selectedTeamIdx].short}) — Tabrak Pac-Man!`,
+      label: () => {
+        const coopOn = !!(this.game.coop && this.game.coop.active);
+        return coopOn
+          ? `[E] Mulai F1 Co-Op 2P (${F1_TEAMS[this.selectedTeamIdx].short} & ${F1_TEAMS[this.selectedTeamIdx2].short})!`
+          : `[E] Mulai F1 Temple Run (${F1_TEAMS[this.selectedTeamIdx].short}) — Tabrak Pac-Man!`;
+      },
       action: () => this.startF1Run()
     });
   }
@@ -676,20 +708,64 @@ export class F1MuseumWorld {
       disposeTree(this.driveCar.group);
     }
     this.driveCar = createF1CarMesh(F1_TEAMS[this.selectedTeamIdx]);
+    this.p1CarTag = makeLabelSprite(['P1'], { bg: '#76b900', accent: '#ffffff', titleColor: '#ffffff', lineHeight: 0.34 });
+    this.p1CarTag.position.set(0, 2.25, 0);
+    this.p1CarTag.visible = !!(this.game.coop && this.game.coop.active);
+    this.driveCar.group.add(this.p1CarTag);
     this.driveCar.group.position.set(0, 0, -24);
     this.driveCar.group.visible = this.running;
     this.group.add(this.driveCar.group);
   }
 
+  _rebuildDriveCar2() {
+    if (this.driveCar2) {
+      this.group.remove(this.driveCar2.group);
+      disposeTree(this.driveCar2.group);
+    }
+    this.driveCar2 = createF1CarMesh(F1_TEAMS[this.selectedTeamIdx2]);
+    this.p2CarTag = makeLabelSprite(['P2'], { bg: '#0284c7', accent: '#ffffff', titleColor: '#ffffff', lineHeight: 0.34 });
+    this.p2CarTag.position.set(0, 2.25, 0);
+    this.driveCar2.group.add(this.p2CarTag);
+    this.driveCar2.group.position.set(LANES[2], 0, -24);
+    this.driveCar2.group.visible = !!(this.running && this.game.coop && this.game.coop.active);
+    this.group.add(this.driveCar2.group);
+  }
+
+  selectTeamP2(idx) {
+    const team = F1_TEAMS[idx];
+    if (!team) return;
+    this.selectedTeamIdx2 = idx;
+    this._rebuildDriveCar2();
+    this.exhibits.forEach((ex) => {
+      if (ex.p2Badge) ex.p2Badge.visible = !!(this.game.coop && this.game.coop.active && ex.idx === idx);
+    });
+    this.game.audio.roleSelect();
+    this.game.ui.toast(`Player 2 memilih Mobil F1: ${team.name} (#${team.num})!`, 2600);
+  }
+
   startF1Run() {
     if (this.running) return;
+    const coopOn = !!(this.game.coop && this.game.coop.active);
     this.running = true;
-    this.laneIdx = 1;
-    this.carX = 0;
+    this.laneIdx = coopOn ? 0 : 1;
+    this.carX = LANES[this.laneIdx];
     this.carY = 0;
     this.carVy = 0;
+    this.carZOff = 0;
     this.carSpeed = 30;
+    this.nitro = false;
+
+    this.laneIdx2 = 2;
+    this.carX2 = LANES[2];
+    this.carY2 = 0;
+    this.carVy2 = 0;
+    this.carZOff2 = 0;
+    this.nitro2 = false;
+    this.laneCd2 = 0;
+
     this.smashed = 0;
+    this.smashedP1 = 0;
+    this.smashedP2 = 0;
     this.combo = 0;
     this.score = 0;
     this.runCuda = 0;
@@ -698,17 +774,38 @@ export class F1MuseumWorld {
     this.laneCd = 0;
     this._clearPacTargets();
 
+    // Sembunyikan papan gerbang "[E] Mulai Balapan", banner museum, & prompt agar tidak menghalangi kamera balap!
+    if (this.gateLbl) this.gateLbl.visible = false;
+    if (this.museumBanner) this.museumBanner.visible = false;
+    this.game.ui.setPrompt(null);
+    this.game.ui.setP2Prompt(null);
+
+    if (this.p1CarTag) this.p1CarTag.visible = coopOn;
     this.driveCar.group.visible = true;
-    this.driveCar.group.position.set(0, 0, -24);
+    this.driveCar.group.position.set(this.carX, 0, -24);
     this.driveCar.group.rotation.set(0, 0, 0);
     this.game.player.root.visible = false;
     this.game.player.blob.visible = false;
+
+    if (this.driveCar2) {
+      this.driveCar2.group.visible = coopOn;
+      this.driveCar2.group.position.set(this.carX2, 0, -24);
+      this.driveCar2.group.rotation.set(0, 0, 0);
+    }
+    if (coopOn && this.game.player2) {
+      this.game.player2.root.visible = false;
+      this.game.player2.blob.visible = false;
+    }
+
     this.game.audio.powerOn();
     const team = F1_TEAMS[this.selectedTeamIdx];
+    const team2 = F1_TEAMS[this.selectedTeamIdx2];
     this.game.ui.popup({
-      kicker: 'F1 TEMPLE RUN DIMULAI!',
-      title: `${team.short} #${team.num}`,
-      sub: 'A/D Pindah Jalur \u2022 Spasi Lompat \u2022 Shift Nitro \u2022 TABRAK PAC-MAN!',
+      kicker: coopOn ? 'F1 CO-OP 2P DIMULAI!' : 'F1 TEMPLE RUN DIMULAI!',
+      title: coopOn ? `${team.short} vs ${team2.short}` : `${team.short} #${team.num}`,
+      sub: coopOn
+        ? 'P1: A/D Jalur • Spasi Lompat • Shift Nitro  |  P2: ←/→ Jalur • R-Shift Lompat • ↑/; Nitro!'
+        : 'A/D Pindah Jalur \u2022 Spasi Lompat \u2022 Shift Nitro \u2022 TABRAK PAC-MAN!',
       color: team.css
     });
     this._updateRunObjective();
@@ -716,18 +813,37 @@ export class F1MuseumWorld {
 
   stopF1Run() {
     if (!this.running) return;
+    const coopOn = !!(this.game.coop && this.game.coop.active);
     this.running = false;
     this._clearPacTargets();
+    if (this.gateLbl) this.gateLbl.visible = true;
+    if (this.museumBanner) this.museumBanner.visible = true;
     if (this.driveCar) this.driveCar.group.visible = false;
+    if (this.driveCar2) this.driveCar2.group.visible = false;
     this.game.player.root.visible = !this.game.camRig.firstPerson;
     this.game.player.blob.visible = !this.game.camRig.firstPerson;
-    this.game.player.reset(new THREE.Vector3(0, 0, -13.5), Math.PI);
+    this.game.player.reset(new THREE.Vector3(coopOn ? -1.5 : 0, 0, -13.5), Math.PI);
     this.game.camRig.snapBehind(Math.PI, 0.22);
+    if (this.game.camera) {
+      this.game.camera.fov = this.game.camRig.fovBase;
+      this.game.camera.updateProjectionMatrix();
+    }
+    if (coopOn && this.game.player2 && this.game.camRig2) {
+      this.game.player2.root.visible = !this.game.camRig2.firstPerson;
+      this.game.player2.blob.visible = !this.game.camRig2.firstPerson;
+      this.game.player2.reset(new THREE.Vector3(1.5, 0, -13.5), Math.PI);
+      this.game.camRig2.snapBehind(Math.PI, 0.22);
+      if (this.game.camera2) {
+        this.game.camera2.fov = this.game.camRig2.fovBase;
+        this.game.camera2.updateProjectionMatrix();
+      }
+    }
     this.game.audio.victory();
+    const scoreBreakdown = coopOn ? ` (P1: ${this.smashedP1} • P2: ${this.smashedP2})` : '';
     this.game.ui.popup({
       kicker: 'F1 TEMPLE RUN SELESAI!',
       title: `${this.smashed} Pac-Man Ditabrak!`,
-      sub: `+${formatNum(this.runCuda)} CUDA & +${formatNum(this.runScrap)} Scrap (Skor: ${formatNum(this.score)})`,
+      sub: `+${formatNum(this.runCuda)} CUDA & +${formatNum(this.runScrap)} Scrap${scoreBreakdown}`,
       color: F1_TEAMS[this.selectedTeamIdx].css,
       big: true
     });
@@ -743,8 +859,9 @@ export class F1MuseumWorld {
   }
 
   _spawnPacWave() {
-    // Spawn 1-2 objek Pac-Man di 3 jalur untuk ditabrak mobil F1!
-    const count = Math.random() < 0.42 ? 2 : 1;
+    // Spawn 1-2 (atau 2-3 saat Co-Op 2P) objek Pac-Man di 3 jalur untuk ditabrak mobil F1!
+    const coopOn = !!(this.game.coop && this.game.coop.active);
+    const count = coopOn ? (Math.random() < 0.35 ? 3 : 2) : (Math.random() < 0.42 ? 2 : 1);
     const usedLanes = new Set();
     for (let i = 0; i < count; i++) {
       let lane = Math.floor(Math.random() * 3);
@@ -766,6 +883,14 @@ export class F1MuseumWorld {
 
   _updateRunObjective() {
     const team = F1_TEAMS[this.selectedTeamIdx];
+    const coopOn = !!(this.game.coop && this.game.coop.active);
+    if (coopOn) {
+      const team2 = F1_TEAMS[this.selectedTeamIdx2];
+      this.game.ui.setObjective(
+        `F1 CO-OP (${team.short} & ${team2.short}) \u2022 P1: ${this.smashedP1} | P2: ${this.smashedP2} \u2022 Combo x${this.combo} \u2022 +${formatNum(this.runCuda)} CUDA  |  [E/P] Selesai`
+      );
+      return;
+    }
     this.game.ui.setObjective(
       `F1 TEMPLE RUN (${team.short}) \u2022 Tabrak: ${this.smashed} Pac-Man \u2022 Combo x${this.combo} \u2022 +${formatNum(this.runCuda)} CUDA  |  [A/D] Jalur \u2022 [Spasi] Lompat \u2022 [Shift] Nitro \u2022 [E] Selesai`
     );
@@ -789,7 +914,60 @@ export class F1MuseumWorld {
     return best;
   }
 
-  update(dt, inp, camera) {
+  _awardPacSmash(p, byP2, isNitro) {
+    const gen = this.game.data.activeGen;
+    const coopOn = !!(this.game.coop && this.game.coop.active);
+    this.smashed++;
+    if (byP2) this.smashedP2++;
+    else this.smashedP1++;
+    this.combo++;
+    const mul = (isNitro ? 1.5 : 1.0) * (1 + Math.min(2.0, this.combo * 0.05));
+    const baseC = p.tier === 'gold' ? 150 : p.tier === 'cyan' ? 60 : 35;
+    const baseS = p.tier === 'gold' ? 60 : p.tier === 'cyan' ? 25 : 15;
+    const gainC = Math.round(baseC * gen * mul);
+    const gainS = Math.round(baseS * gen * mul);
+    const pts = Math.round((p.tier === 'gold' ? 500 : p.tier === 'cyan' ? 200 : 100) * mul);
+    this.runCuda += gainC;
+    this.runScrap += gainS;
+    this.score += pts;
+    this.game.data.cuda += gainC;
+    this.game.data.scrap += gainS;
+    this.game.data.stats.kills++;
+
+    const hitPos = new THREE.Vector3(p.x, p.y, p.z);
+    this.game.combat.spawnBurst(hitPos, p.mesh.color, p.tier === 'gold' ? 28 : 16, 11, 0.95, 10);
+    this.game.combat.spawnBurst(hitPos, 0xffffff, 8, 9, 0.7, 8);
+    this.game.combat.spawnShockwave(new THREE.Vector3(p.x, 0.15, p.z), p.tier === 'gold' ? 5.0 : 3.2, p.mesh.color, 0.32);
+    const tag = coopOn ? (byP2 ? 'P2 SMASH!' : 'P1 SMASH!') : 'SMASH!';
+    this.game.combat.spawnDamageNumber(hitPos, `${tag} +${gainC} CUDA`, p.tier === 'gold' ? 'crit' : 'heal');
+    this.game.audio.hit(p.tier === 'gold');
+    if (p.tier === 'gold') this.game.audio.explosion();
+    if (byP2) {
+      if (this.game.camRig2) this.game.camRig2.shake(p.tier === 'gold' ? 0.45 : 0.22);
+      if (this.game.input2) this.game.input2.rumble(p.tier === 'gold' ? 220 : 95, 0.5, p.tier === 'gold' ? 0.9 : 0.55);
+    } else {
+      this.game.camRig.shake(p.tier === 'gold' ? 0.45 : 0.22);
+      this.game.input.rumble(p.tier === 'gold' ? 220 : 95, 0.5, p.tier === 'gold' ? 0.9 : 0.55);
+    }
+
+    // Milestone tiap 10 Pac-Man ditabrak!
+    if (this.smashed % 10 === 0) {
+      const bonus = 250 * gen;
+      this.game.data.cuda += bonus;
+      this.runCuda += bonus;
+      this.game.audio.victory();
+      if (this.game.data.inventory.length < 24) {
+        const it = generateEquipment(gen, this.smashed >= 20 ? 'epic' : 'rare', this.game.data.nextItemId++);
+        this.game.data.inventory.push(it);
+        const r = RARITIES[it.rarity];
+        this.game.ui.toast(`MILESTONE ${this.smashed} PAC-MAN! +${formatNum(bonus)} CUDA & ${r.name}: ${it.name}!`, 3200);
+      } else {
+        this.game.ui.toast(`MILESTONE ${this.smashed} PAC-MAN! Bonus +${formatNum(bonus)} CUDA!`, 2800);
+      }
+    }
+  }
+
+  update(dt, inp, camera, inp2 = null, camera2 = null) {
     this.time += dt;
     const t = this.time;
 
@@ -803,15 +981,18 @@ export class F1MuseumWorld {
 
     if (!this.running) return;
 
-    // ===================== LOGIKA BALAPAN F1 TEMPLE RUN =====================
-    if (inp.wasPressed('KeyE') || inp.wasPressed('GamepadB')) {
+    const coopOn = !!(this.game.coop && this.game.coop.active && inp2 && this.driveCar2);
+
+    // ===================== LOGIKA BALAPAN F1 TEMPLE RUN (SOLO & CO-OP 2P) =====================
+    if (inp.wasPressed('KeyE') || inp.wasPressed('GamepadB') || (coopOn && inp2.wasPressed('KeyE'))) {
       this.stopF1Run();
       return;
     }
 
+    // --- KONTROL MOBIL PLAYER 1 (LAYAR KIRI) ---
     if (this.laneCd > 0) this.laneCd -= dt;
-    const goLeft = inp.wasPressed('KeyA') || inp.wasPressed('ArrowLeft') || (inp.gpMoveX < -0.55 && this.laneCd <= 0);
-    const goRight = inp.wasPressed('KeyD') || inp.wasPressed('ArrowRight') || (inp.gpMoveX > 0.55 && this.laneCd <= 0);
+    const goLeft = inp.wasPressed('KeyA') || (!coopOn && inp.wasPressed('ArrowLeft')) || (inp.gpMoveX < -0.55 && this.laneCd <= 0);
+    const goRight = inp.wasPressed('KeyD') || (!coopOn && inp.wasPressed('ArrowRight')) || (inp.gpMoveX > 0.55 && this.laneCd <= 0);
     if (goLeft && this.laneIdx > 0) {
       this.laneIdx--;
       this.laneCd = 0.2;
@@ -822,7 +1003,7 @@ export class F1MuseumWorld {
       this.game.audio.click();
     }
 
-    // F1 Jump untuk menabrak Pac-Man Emas melayang!
+    // F1 Jump P1 untuk menabrak Pac-Man Emas melayang!
     if ((inp.wasPressed('Space') || inp.gpJumpDown) && this.carY <= 0.02) {
       this.carVy = 14.5;
       this.game.audio.jump();
@@ -831,18 +1012,53 @@ export class F1MuseumWorld {
     this.carY += this.carVy * dt;
     if (this.carY < 0) { this.carY = 0; this.carVy = 0; }
 
-    this.nitro = inp.down('ShiftLeft') || inp.down('ShiftRight') || inp.gpAttack || inp.gpSprint;
-    const baseSpeed = Math.min(56, 30 + this.smashed * 0.45);
-    this.carSpeed = baseSpeed * (this.nitro ? 1.42 : 1.0);
+    this.nitro = inp.down('ShiftLeft') || (!coopOn && inp.down('ShiftRight')) || inp.down('KeyW') || inp.gpAttack || inp.gpSprint;
 
-    // Gerak mulus antar 3 jalur + miring aerodinamis saat berbelok
+    // --- KONTROL MOBIL PLAYER 2 (LAYAR KANAN, CO-OP 2P!) ---
+    if (coopOn) {
+      if (this.laneCd2 > 0) this.laneCd2 -= dt;
+      const goLeft2 = inp2.wasPressed('ArrowLeft') || (inp2.gpMoveX < -0.55 && this.laneCd2 <= 0);
+      const goRight2 = inp2.wasPressed('ArrowRight') || (inp2.gpMoveX > 0.55 && this.laneCd2 <= 0);
+      if (goLeft2 && this.laneIdx2 > 0) {
+        this.laneIdx2--;
+        this.laneCd2 = 0.2;
+        this.game.audio.click();
+      } else if (goRight2 && this.laneIdx2 < 2) {
+        this.laneIdx2++;
+        this.laneCd2 = 0.2;
+        this.game.audio.click();
+      }
+      if ((inp2.wasPressed('Space') || inp2.gpJumpDown) && this.carY2 <= 0.02) {
+        this.carVy2 = 14.5;
+        this.game.audio.jump();
+      }
+      this.carVy2 -= 34 * dt;
+      this.carY2 += this.carVy2 * dt;
+      if (this.carY2 < 0) { this.carY2 = 0; this.carVy2 = 0; }
+      this.nitro2 = inp2.down('KeyW') || inp2.down('ShiftLeft') || inp2.gpAttack || inp2.gpSprint;
+    } else {
+      this.nitro2 = false;
+    }
+
+    const baseSpeed = Math.min(56, 30 + this.smashed * 0.45);
+    const anyNitro = this.nitro || this.nitro2;
+    this.carSpeed = baseSpeed * (anyNitro ? 1.42 : 1.0);
+
+    // Offset maju kecil saat 1 pemain menyalakan Nitro agar efek salip-menyalip terasa nyata!
+    const targetZ1 = (coopOn && this.nitro && !this.nitro2) ? -2.4 : 0;
+    const targetZ2 = (coopOn && this.nitro2 && !this.nitro) ? -2.4 : 0;
+    this.carZOff += (targetZ1 - this.carZOff) * Math.min(1, dt * 6);
+    this.carZOff2 += (targetZ2 - this.carZOff2) * Math.min(1, dt * 6);
+
+    // Gerak mulus P1 antar 3 jalur + miring aerodinamis saat berbelok
     const targetX = LANES[this.laneIdx];
     const diffX = targetX - this.carX;
     this.carX += diffX * Math.min(1, dt * 15);
 
     const car = this.driveCar;
-    const carZ = -24;
+    const carZ = -24 + this.carZOff;
     car.group.position.set(this.carX, this.carY, carZ);
+    if (this.game.player) this.game.player.pos.set(this.carX, this.carY, carZ);
     car.group.rotation.z = -diffX * 0.06;
     car.group.rotation.y = -diffX * 0.09;
     car.group.rotation.x = this.carY > 0.05 ? Math.min(0.22, this.carVy * 0.014) : 0;
@@ -853,6 +1069,30 @@ export class F1MuseumWorld {
       car.exhaustFlame.scale.set(fsc, this.nitro ? 1.45 * fsc : 0.8 * fsc, fsc);
       if (Math.random() < 0.65) {
         this.game.combat.spawnBurst(new THREE.Vector3(this.carX, this.carY + 0.45, carZ + 2.8), this.nitro ? 0x00f0ff : 0xff6a1a, 1, 3, 0.5, 2);
+      }
+    }
+
+    // Gerak mulus P2 antar 3 jalur + animasi roda & api knalpot turbo
+    const carZ2 = -24 + this.carZOff2;
+    if (coopOn) {
+      const targetX2 = LANES[this.laneIdx2];
+      const diffX2 = targetX2 - this.carX2;
+      this.carX2 += diffX2 * Math.min(1, dt * 15);
+      const car2 = this.driveCar2;
+      car2.group.visible = true;
+      car2.group.position.set(this.carX2, this.carY2, carZ2);
+      if (this.game.player2) this.game.player2.pos.set(this.carX2, this.carY2, carZ2);
+      car2.group.rotation.z = -diffX2 * 0.06;
+      car2.group.rotation.y = -diffX2 * 0.09;
+      car2.group.rotation.x = this.carY2 > 0.05 ? Math.min(0.22, this.carVy2 * 0.014) : 0;
+      for (const w of car2.wheels) w.rotation.x -= this.carSpeed * dt * 2.2;
+      car2.exhaustFlame.visible = this.nitro2 || this.carSpeed > 44;
+      if (car2.exhaustFlame.visible) {
+        const fsc2 = 0.85 + Math.sin(t * 42 + 1.5) * 0.25;
+        car2.exhaustFlame.scale.set(fsc2, this.nitro2 ? 1.45 * fsc2 : 0.8 * fsc2, fsc2);
+        if (Math.random() < 0.65) {
+          this.game.combat.spawnBurst(new THREE.Vector3(this.carX2, this.carY2 + 0.45, carZ2 + 2.8), this.nitro2 ? 0x38bdf8 : 0xff6a1a, 1, 3, 0.5, 2);
+        }
       }
     }
 
@@ -869,10 +1109,9 @@ export class F1MuseumWorld {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this._spawnPacWave();
-      this.spawnTimer = Math.max(0.36, 0.92 - this.smashed * 0.012);
+      this.spawnTimer = Math.max(0.36, (coopOn ? 0.8 : 0.92) - this.smashed * 0.012);
     }
 
-    const gen = this.game.data.activeGen;
     for (let i = this.pacTargets.length - 1; i >= 0; i--) {
       const p = this.pacTargets[i];
       p.z += distDelta;
@@ -883,52 +1122,11 @@ export class F1MuseumWorld {
       p.y = p.baseY + Math.sin(p.phase * 0.5) * 0.16;
       p.mesh.group.position.set(p.x, p.y, p.z);
 
-      // DETEKSI TABRAKAN MOBIL F1 -> PAC-MAN HANCUR MELEDAK!
-      const hitX = Math.abs(this.carX - p.x) < 2.05;
-      const hitZ = Math.abs(carZ - p.z) < 2.85;
-      const hitY = Math.abs((this.carY + 0.9) - p.y) < 1.95;
-      if (hitX && hitZ && hitY) {
-        this.smashed++;
-        this.combo++;
-        const mul = (this.nitro ? 1.5 : 1.0) * (1 + Math.min(2.0, this.combo * 0.05));
-        const baseC = p.tier === 'gold' ? 150 : p.tier === 'cyan' ? 60 : 35;
-        const baseS = p.tier === 'gold' ? 60 : p.tier === 'cyan' ? 25 : 15;
-        const gainC = Math.round(baseC * gen * mul);
-        const gainS = Math.round(baseS * gen * mul);
-        const pts = Math.round((p.tier === 'gold' ? 500 : p.tier === 'cyan' ? 200 : 100) * mul);
-        this.runCuda += gainC;
-        this.runScrap += gainS;
-        this.score += pts;
-        this.game.data.cuda += gainC;
-        this.game.data.scrap += gainS;
-        this.game.data.stats.kills++;
-
-        const hitPos = new THREE.Vector3(p.x, p.y, p.z);
-        this.game.combat.spawnBurst(hitPos, p.mesh.color, p.tier === 'gold' ? 28 : 16, 11, 0.95, 10);
-        this.game.combat.spawnBurst(hitPos, 0xffffff, 8, 9, 0.7, 8);
-        this.game.combat.spawnShockwave(new THREE.Vector3(p.x, 0.15, p.z), p.tier === 'gold' ? 5.0 : 3.2, p.mesh.color, 0.32);
-        this.game.combat.spawnDamageNumber(hitPos, `SMASH! +${gainC} CUDA`, p.tier === 'gold' ? 'crit' : 'heal');
-        this.game.audio.hit(p.tier === 'gold');
-        if (p.tier === 'gold') this.game.audio.explosion();
-        this.game.camRig.shake(p.tier === 'gold' ? 0.45 : 0.22);
-        this.game.input.rumble(p.tier === 'gold' ? 220 : 95, 0.5, p.tier === 'gold' ? 0.9 : 0.55);
-
-        // Milestone tiap 10 Pac-Man ditabrak!
-        if (this.smashed % 10 === 0) {
-          const bonus = 250 * gen;
-          this.game.data.cuda += bonus;
-          this.runCuda += bonus;
-          this.game.audio.victory();
-          if (this.game.data.inventory.length < 24) {
-            const it = generateEquipment(gen, this.smashed >= 20 ? 'epic' : 'rare', this.game.data.nextItemId++);
-            this.game.data.inventory.push(it);
-            const r = RARITIES[it.rarity];
-            this.game.ui.toast(`MILESTONE ${this.smashed} PAC-MAN! +${formatNum(bonus)} CUDA & ${r.name}: ${it.name}!`, 3200);
-          } else {
-            this.game.ui.toast(`MILESTONE ${this.smashed} PAC-MAN! Bonus +${formatNum(bonus)} CUDA!`, 2800);
-          }
-        }
-
+      // DETEKSI TABRAKAN MOBIL F1 P1 ATAU P2 -> PAC-MAN HANCUR MELEDAK!
+      const hitP1 = Math.abs(this.carX - p.x) < 2.05 && Math.abs(carZ - p.z) < 2.85 && Math.abs((this.carY + 0.9) - p.y) < 1.95;
+      const hitP2 = coopOn && Math.abs(this.carX2 - p.x) < 2.05 && Math.abs(carZ2 - p.z) < 2.85 && Math.abs((this.carY2 + 0.9) - p.y) < 1.95;
+      if (hitP1 || hitP2) {
+        this._awardPacSmash(p, !hitP1, !hitP1 ? this.nitro2 : this.nitro);
         this.group.remove(p.mesh.group);
         disposeTree(p.mesh.group);
         this.pacTargets.splice(i, 1);
@@ -937,7 +1135,7 @@ export class F1MuseumWorld {
       }
 
       // Lewat di belakang mobil -> reset combo
-      if (p.z > carZ + 6) {
+      if (p.z > -18) {
         this.combo = 0;
         this.group.remove(p.mesh.group);
         disposeTree(p.mesh.group);
@@ -946,7 +1144,7 @@ export class F1MuseumWorld {
       }
     }
 
-    // Chase Camera dinamis di belakang mobil F1 (dengan FOV melebar saat Nitro!)
+    // Chase Camera P1 (Layar Kiri)
     if (camera) {
       const targetFov = this.nitro ? 86 : 74;
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
@@ -957,6 +1155,19 @@ export class F1MuseumWorld {
       const sy = (Math.random() - 0.5) * shakeAmt;
       camera.position.set(this.carX * 0.72 + sx, 4.3 + this.carY * 0.55 + sy, carZ + 9.2);
       camera.lookAt(this.carX * 0.85, 1.5 + this.carY * 0.3, carZ - 28);
+    }
+
+    // Chase Camera P2 (Layar Kanan, Co-Op Split Screen!)
+    if (coopOn && camera2 && this.game.camRig2) {
+      const targetFov2 = this.nitro2 ? 86 : 74;
+      camera2.fov += (targetFov2 - camera2.fov) * Math.min(1, dt * 8);
+      camera2.updateProjectionMatrix();
+      const shakeAmt2 = this.game.camRig2.trauma * this.game.camRig2.trauma * 0.45;
+      this.game.camRig2.trauma = Math.max(0, this.game.camRig2.trauma - dt * 2.2);
+      const sx2 = (Math.random() - 0.5) * shakeAmt2;
+      const sy2 = (Math.random() - 0.5) * shakeAmt2;
+      camera2.position.set(this.carX2 * 0.72 + sx2, 4.3 + this.carY2 * 0.55 + sy2, carZ2 + 9.2);
+      camera2.lookAt(this.carX2 * 0.85, 1.5 + this.carY2 * 0.3, carZ2 - 28);
     }
   }
 

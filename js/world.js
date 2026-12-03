@@ -647,6 +647,45 @@ function bambooLeafTexture() {
   return map;
 }
 
+function helipadTexture() {
+  // Tekstur landasan Helipad beton-aspal tajam dengan lingkaran kuning & huruf H besar!
+  const c = makeCanvas(512, 512, (g, W, H) => {
+    g.fillStyle = '#30363d';
+    g.fillRect(0, 0, W, H);
+    // Tekstur beton halus & sambungan panel
+    g.strokeStyle = 'rgba(20, 24, 28, 0.45)';
+    g.lineWidth = 4;
+    for (let i = 64; i < W; i += 64) {
+      g.beginPath(); g.moveTo(i, 0); g.lineTo(i, H); g.stroke();
+      g.beginPath(); g.moveTo(0, i); g.lineTo(W, i); g.stroke();
+    }
+    // Lingkaran keselamatan kuning-putih luar & dalam
+    g.strokeStyle = '#facc15';
+    g.lineWidth = 22;
+    g.beginPath();
+    g.arc(W / 2, H / 2, 214, 0, Math.PI * 2);
+    g.stroke();
+
+    g.strokeStyle = 'rgba(255,255,255,0.85)';
+    g.lineWidth = 6;
+    g.setLineDash([28, 18]);
+    g.beginPath();
+    g.arc(W / 2, H / 2, 182, 0, Math.PI * 2);
+    g.stroke();
+    g.setLineDash([]);
+
+    // Huruf H tegas khas Helipad internasional
+    g.fillStyle = '#facc15';
+    g.fillRect(166, 134, 42, 244);
+    g.fillRect(304, 134, 42, 244);
+    g.fillRect(166, 234, 180, 44);
+    addSurfaceGrain(g, W, H, 18, 119);
+  });
+  const map = canvasTexture(c);
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  return { map, bump: makeBumpFromCanvas(c, 1.5) };
+}
+
 function portalSwirlTexture(css) {
   const c = makeCanvas(256, 256, (g) => {
     const grd = g.createRadialGradient(128, 128, 12, 128, 128, 128);
@@ -785,7 +824,7 @@ class GiantMonitor {
     g.font = '900 32px "Segoe UI", Arial, sans-serif';
     g.textAlign = 'left';
     g.textBaseline = 'middle';
-    g.fillText('STEAL A PC 3D  \u2022  PAPAN STATUS & 8 STASIUN PC', 24, 31);
+    g.fillText('STEAL A PC  \u2022  PAPAN STATUS & 8 STASIUN PC', 24, 31);
     g.textAlign = 'right';
     g.fillStyle = '#ffdf6b';
     g.font = '900 22px "Segoe UI", Arial, sans-serif';
@@ -970,7 +1009,7 @@ export class HubWorld {
     this.spawn = new THREE.Vector3(0, 0, 18);
     this.spawnYaw = Math.PI;
     this.bgColor = new THREE.Color(0xcfdcd4);
-    this.fog = new THREE.Fog(0xd8ddd0, 82, 275);
+    this.fog = new THREE.Fog(0xd8ddd0, 96, 355);
     this.quality = 'fhd';
     this.mats = this._makeMaterials();
     this.lanternGlows = [];
@@ -980,6 +1019,15 @@ export class HubWorld {
     this.towerLift = null;
     this.binusPortal = null;
     this.liftGear = null;
+    this.heli = null;
+    this.heliUnlocked = false;
+    this.heliHubLabel = null;
+    this.heliPadRingMat = null;
+    this.heliBeacons = [];
+    this.windsock = null;
+    this.lighthouseBeam = null;
+    this.islandShrineHolo = null;
+    this.islandShrineClaimed = false;
 
     this._buildSkyAndLights();
     this._buildOpenWorldTerrain();
@@ -987,6 +1035,7 @@ export class HubWorld {
     this._buildSpawnCourtyard();
     this._buildKoiPond();
     this._buildNorthernPagoda();
+    this._buildHelipadAndSecondIsland();
     this._buildTsushimaNature();
     this._buildDungeonPortals();
     this._buildCyberPortal();
@@ -1234,21 +1283,7 @@ export class HubWorld {
     addRoad(14, 12, 30.5, 26.5, 0.035);    // Halaman Special Portal Magma Volcano
     addRoad(14, 16, 0, 32.75, 0.035);      // Halaman Special Portal F1 Grand Prix Museum (z=24.75..40.75)
 
-    // Perbukitan & pegunungan berkabut Tsushima (hanya di barat, selatan, & timur — utara terbuka ke LAUT!)
-    const hillGeo = new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
-    const hillCols = [0x4c7a3e, 0x628c3e, 0x8f7d3a, 0x3e6b44];
-    const hillMats = hillCols.map((c) => new THREE.MeshStandardMaterial({ color: c, bumpMap: m.grass.bumpMap, bumpScale: 0.06, roughness: 0.9 }));
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      if (Math.sin(ang) < -0.22) continue; // Biarkan cakrawala laut utara bersih & terbuka!
-      const dist = 138 + (i % 3) * 22;
-      const rad = 24 + (i % 4) * 7;
-      const h = new THREE.Mesh(hillGeo, hillMats[i % hillMats.length]);
-      h.scale.set(rad * 1.3, rad * (0.45 + (i % 3) * 0.14), rad * 1.3);
-      h.position.set(Math.cos(ang) * dist, -0.5, Math.sin(ang) * dist);
-      this.group.add(h);
-    }
-
+    // Pegunungan jauh berkabut (seluruh kubah bukit hijau/bush bulat dihapus dan diganti Hutan Bambu lebat!)
     const mtnGeo = new THREE.ConeGeometry(1, 1, 9);
     const mtnMat = new THREE.MeshStandardMaterial({ color: 0x4b6375, bumpMap: m.stone.bumpMap, bumpScale: 0.08, roughness: 0.94 });
     for (let i = 0; i < 16; i++) {
@@ -1358,17 +1393,23 @@ export class HubWorld {
       [34, -84, 5.5, 9.0, 5.0],
       [44, -92, 3.6, 5.8, 3.4],
       [-58, -98, 6.2, 11.5, 5.5],
-      [72, -112, 8.5, 14.0, 7.0],
+      [122, -120, 8.5, 14.0, 7.0],
       [-82, -124, 9.0, 13.0, 7.5]
     ]) {
       const stack = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 7), m.stone);
       stack.scale.set(rx, ry, rz);
       stack.position.set(sx, -1.8 + ry * 0.45, sz);
       this.group.add(stack);
-      const cap = new THREE.Mesh(new THREE.DodecahedronGeometry(rx * 0.55, 0), m.grass);
-      cap.scale.set(1.1, 0.35, 1.1);
-      cap.position.set(sx, -1.8 + ry * 0.85, sz);
-      this.group.add(cap);
+      // Rumpun bambu pantai kecil di puncak karang (tanpa bola bush hijau!)
+      const topY = -1.8 + ry * 0.85;
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2;
+        const bh = 3.2 + (k % 2) * 1.4;
+        const sb = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, bh, 6), m.bambooCulm);
+        sb.position.set(sx + Math.cos(a) * 0.55, topY + bh * 0.45, sz + Math.sin(a) * 0.55);
+        sb.rotation.set(Math.sin(a) * 0.12, a, Math.cos(a) * 0.12);
+        this.group.add(sb);
+      }
     }
 
     // 2 Perahu layar kayu Jepang (Wabune) terombang-ambing halus di lautan
@@ -2090,6 +2131,557 @@ export class HubWorld {
     return !!(this.towerLift && this.towerLift.moving);
   }
 
+  // ===================== HELIPAD, HELIKOPTER 3D, & PULAU KE-2 (PULAU MERCUSUAR) =====================
+  _buildHelipadPlatform(px, pz, padMat, ringMat, y = 0.25) {
+    const m = this.mats;
+    const g = new THREE.Group();
+    g.position.set(px, 0, pz);
+    this.group.add(g);
+
+    // Landasan beton segi-16 menonjol rapi dengan tekstur "H" kuning tajam
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.9, 0.28, 24), m.dark);
+    base.position.y = y - 0.14;
+    base.receiveShadow = true;
+    g.add(base);
+    const topDisc = new THREE.Mesh(new THREE.CircleGeometry(5.35, 32), padMat);
+    topDisc.rotation.x = -Math.PI / 2;
+    topDisc.position.y = y + 0.015;
+    topDisc.receiveShadow = true;
+    g.add(topDisc);
+
+    // Cincin status bercahaya mengelilingi helipad (merah saat terkunci, hijau saat terbuka!)
+    const statusRing = new THREE.Mesh(new THREE.TorusGeometry(5.55, 0.12, 10, 36), ringMat);
+    statusRing.rotation.x = Math.PI / 2;
+    statusRing.position.y = y + 0.06;
+    g.add(statusRing);
+
+    // 8 Lampu suar landasan berkedip mengelilingi tepi helipad
+    const lampGeo = new THREE.SphereGeometry(0.16, 10, 8);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const bMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+      const lamp = new THREE.Mesh(lampGeo, bMat);
+      lamp.position.set(Math.cos(a) * 5.6, y + 0.22, Math.sin(a) * 5.6);
+      g.add(lamp);
+      this.heliBeacons.push({ mat: bMat, phase: i * 0.78 });
+    }
+    this.addColliderBox(px - 5.6, -0.6, pz - 5.6, px + 5.6, y, pz + 5.6);
+    return g;
+  }
+
+  _buildHelicopterMesh() {
+    const g = new THREE.Group();
+    const m = this.mats;
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.28, metalness: 0.45 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f8fc, roughness: 0.26, metalness: 0.25 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1c222b, roughness: 0.35, metalness: 0.65 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0c4a6e,
+      emissiveIntensity: 0.35,
+      roughness: 0.08,
+      metalness: 0.7,
+      transparent: true,
+      opacity: 0.78
+    });
+    const redGlow = new THREE.MeshBasicMaterial({ color: 0xff2233 });
+    const greenGlow = new THREE.MeshBasicMaterial({ color: 0x22ff66 });
+
+    // Sepasang ski pendaratan baja (landing skids)
+    for (const sx of [-1.25, 1.25]) {
+      const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 4.4, 10), m.metal);
+      skid.rotation.x = Math.PI / 2;
+      skid.position.set(sx, 0.12, 0.1);
+      g.add(skid);
+      for (const sz of [-0.95, 1.05]) {
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.88, 8), darkMat);
+        strut.position.set(sx * 0.85, 0.5, sz);
+        strut.rotation.z = sx > 0 ? 0.3 : -0.3;
+        g.add(strut);
+      }
+    }
+
+    // Badan utama helikopter aerodinamis (menghadap +Z)
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.15, 1.55, 3.8), bodyMat);
+    hull.position.set(0, 1.55, 0.1);
+    hull.castShadow = true;
+    g.add(hull);
+    // Strip livery putih-emas di samping badan
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.28, 3.65), whiteMat);
+    stripe.position.set(0, 1.32, 0.1);
+    g.add(stripe);
+    const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.09, 3.66), m.gold);
+    goldTrim.position.set(0, 1.14, 0.1);
+    g.add(goldTrim);
+
+    // Hidung kokpit melengkung + kaca kokpit panorama
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(1.06, 18, 12), bodyMat);
+    nose.scale.set(1.0, 0.72, 1.25);
+    nose.position.set(0, 1.38, 1.92);
+    g.add(nose);
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.98, 18, 12), glassMat);
+    canopy.scale.set(0.96, 0.66, 1.15);
+    canopy.position.set(0, 1.78, 1.72);
+    g.add(canopy);
+    // Jendela samping kokpit
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.62, 1.45), glassMat);
+    sideWin.position.set(0, 1.78, 0.65);
+    g.add(sideWin);
+    // Lampu sorot hidung
+    const headLight = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), m.lantern);
+    headLight.position.set(0, 1.05, 3.12);
+    g.add(headLight);
+
+    // Sayap kecil lampu navigasi merah (kiri) & hijau (kanan)
+    const stubWing = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.16, 0.65), darkMat);
+    stubWing.position.set(0, 1.32, -0.2);
+    g.add(stubWing);
+    const navL = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), redGlow);
+    navL.position.set(-1.72, 1.35, -0.2);
+    g.add(navL);
+    const navR = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), greenGlow);
+    navR.position.set(1.72, 1.35, -0.2);
+    g.add(navR);
+
+    // Buntut ekor ramping + sirip ekor tegak + rotor ekor berputar
+    const tailBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 4.2, 12), bodyMat);
+    tailBoom.rotation.x = Math.PI / 2;
+    tailBoom.position.set(0, 1.65, -3.55);
+    g.add(tailBoom);
+    const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 0.85), whiteMat);
+    tailFin.position.set(0, 2.25, -5.45);
+    tailFin.rotation.x = -0.22;
+    g.add(tailFin);
+    const tailStab = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.1, 0.45), darkMat);
+    tailStab.position.set(0, 1.68, -4.65);
+    g.add(tailStab);
+
+    const tailRotor = new THREE.Group();
+    tailRotor.position.set(0.2, 2.28, -5.48);
+    g.add(tailRotor);
+    const trBladeA = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.35, 0.14), darkMat);
+    const trBladeB = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 1.35), darkMat);
+    tailRotor.add(trBladeA, trBladeB);
+
+    // Rumah mesin atas & tiang baling-baling utama
+    const engineCowling = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.52, 2.2), darkMat);
+    engineCowling.position.set(0, 2.52, -0.1);
+    g.add(engineCowling);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.72, 12), m.metal);
+    mast.position.set(0, 3.05, 0.15);
+    g.add(mast);
+
+    // Baling-baling utama 4 bilah + efek piringan buram saat terbang cepat!
+    const mainRotor = new THREE.Group();
+    mainRotor.position.set(0, 3.38, 0.15);
+    g.add(mainRotor);
+    const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.2, 12), m.gold);
+    mainRotor.add(hubCap);
+    for (let i = 0; i < 4; i++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 4.4), darkMat);
+      blade.rotation.y = (i * Math.PI) / 2;
+      blade.position.set(Math.sin((i * Math.PI) / 2) * 2.15, 0.04, Math.cos((i * Math.PI) / 2) * 2.15);
+      mainRotor.add(blade);
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.055, 0.35), m.gold);
+      tip.rotation.y = (i * Math.PI) / 2;
+      tip.position.set(Math.sin((i * Math.PI) / 2) * 4.2, 0.04, Math.cos((i * Math.PI) / 2) * 4.2);
+      mainRotor.add(tip);
+    }
+    const blurMat = new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false });
+    const rotorBlur = new THREE.Mesh(new THREE.RingGeometry(0.5, 4.35, 32), blurMat);
+    rotorBlur.rotation.x = -Math.PI / 2;
+    rotorBlur.position.y = 0.02;
+    mainRotor.add(rotorBlur);
+
+    return { group: g, mainRotor, tailRotor, blurMat };
+  }
+
+  _buildHelipadAndSecondIsland() {
+    const m = this.mats;
+    const DECK_Y = 0.25;
+    const anis = this.game.renderer ? Math.min(8, this.game.renderer.capabilities.getMaxAnisotropy()) : 4;
+    const hpTex = helipadTexture();
+    hpTex.map.anisotropy = anis;
+    hpTex.bump.anisotropy = anis;
+    const padMat = new THREE.MeshStandardMaterial({ map: hpTex.map, bumpMap: hpTex.bump, bumpScale: 0.05, roughness: 0.62 });
+
+    // 1. HELIPAD A DI PANTAI TIMUR-UTARA BINUSIAN LAB (x = 28, z = -42.5)
+    const hubPad = new THREE.Vector3(28, DECK_Y, -42.5);
+    this.heliPadRingMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, emissive: 0xe11d48, emissiveIntensity: 1.1, roughness: 0.25 });
+    this._buildHelipadPlatform(hubPad.x, hubPad.z, padMat, this.heliPadRingMat, DECK_Y);
+
+    // Tiang windsock (penunjuk arah angin oranye-putih) di samping Helipad Hub
+    const wsPole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 4.6, 8), m.metal);
+    wsPole.position.set(hubPad.x + 6.4, 2.3, hubPad.z - 2.4);
+    this.group.add(wsPole);
+    this.windsock = new THREE.Mesh(
+      new THREE.ConeGeometry(0.32, 1.5, 10, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xff6a1a, roughness: 0.6, side: THREE.DoubleSide })
+    );
+    this.windsock.rotation.z = Math.PI / 2;
+    this.windsock.position.set(hubPad.x + 7.2, 4.35, hubPad.z - 2.4);
+    this.group.add(this.windsock);
+
+    this.heliHubLabel = makeLabelSprite(
+      ['HELIPAD BINUSIAN LAB', 'TERKUNCI', 'Selesaikan Portal Stage 1 dulu!'],
+      { accent: '#e11d48', titleColor: '#e11d48', lineHeight: 0.42 }
+    );
+    this.heliHubLabel.position.set(hubPad.x, 5.8, hubPad.z);
+    this.group.add(this.heliHubLabel);
+
+    this.interactables.push({
+      id: 'heli-pad-hub',
+      pos: new THREE.Vector3(hubPad.x, DECK_Y, hubPad.z + 4.4),
+      radius: 5.4,
+      label: () => {
+        if (!this.heliUnlocked) return 'Helikopter Terkunci — Selesaikan Dungeon Portal Stage 1 (Memory Lane) dulu!';
+        if (this.heli && this.heli.flying) return 'Helikopter sedang terbang...';
+        return '[E] Naik Helikopter ke Pulau 2 (Pulau Mercusuar)';
+      },
+      action: () => this.startHeliFlight(true)
+    });
+
+    // 2. PULAU KE-2 DI LAUT TIMUR-UTARA: PULAU MERCUSUAR (center x = 76, z = -106, radius 23 m!)
+    const islX = 76;
+    const islZ = -106;
+    const islG = new THREE.Group();
+    islG.position.set(islX, 0, islZ);
+    this.group.add(islG);
+
+    const cliff = new THREE.Mesh(new THREE.CylinderGeometry(23.2, 33.5, 4.2, 28), m.stone);
+    cliff.position.y = -2.15;
+    islG.add(cliff);
+    const grassTop = new THREE.Mesh(new THREE.CylinderGeometry(22.8, 23.4, 0.6, 28), m.grass);
+    grassTop.position.y = DECK_Y - 0.3;
+    grassTop.receiveShadow = true;
+    islG.add(grassTop);
+    const foam = new THREE.Mesh(
+      new THREE.RingGeometry(31.5, 36.5, 36),
+      new THREE.MeshBasicMaterial({ color: 0xe6fbff, transparent: true, opacity: 0.5, depthWrite: false })
+    );
+    foam.rotation.x = -Math.PI / 2;
+    foam.position.y = -1.46;
+    islG.add(foam);
+
+    // Collider lantai walkable Pulau 2 + pagar batas aman keliling pulau agar tidak jatuh ke laut!
+    this.addColliderBox(islX - 22.2, -1.2, islZ - 22.2, islX + 22.2, DECK_Y, islZ + 22.2);
+    this.addColliderBox(islX - 23.0, 0, islZ - 23.0, islX - 21.8, 4.5, islZ + 23.0);
+    this.addColliderBox(islX + 21.8, 0, islZ - 23.0, islX + 23.0, 4.5, islZ + 23.0);
+    this.addColliderBox(islX - 23.0, 0, islZ - 23.0, islX + 23.0, 4.5, islZ - 21.8);
+    this.addColliderBox(islX - 23.0, 0, islZ + 21.8, islX + 23.0, 4.5, islZ + 23.0);
+
+    // Helipad B di sisi barat Pulau 2 (x = 64, z = -102)
+    const islPad = new THREE.Vector3(64, DECK_Y, -102);
+    const padBRingMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 1.15, roughness: 0.25 });
+    this._buildHelipadPlatform(islPad.x, islPad.z, padMat, padBRingMat, DECK_Y);
+
+    const padBLabel = makeLabelSprite(
+      ['HELIPAD PULAU MERCUSUAR', 'Pulau Rahasia #2', '[E] Terbang Kembali ke Binusian Lab'],
+      { accent: '#22c55e', titleColor: '#15803d', lineHeight: 0.4 }
+    );
+    padBLabel.position.set(islPad.x, 5.8, islPad.z);
+    this.group.add(padBLabel);
+
+    this.interactables.push({
+      id: 'heli-pad-island2',
+      pos: new THREE.Vector3(islPad.x, DECK_Y, islPad.z + 4.4),
+      radius: 5.4,
+      label: () => (this.heli && this.heli.flying ? 'Helikopter sedang terbang...' : '[E] Naik Helikopter Kembali ke Binusian Lab'),
+      action: () => this.startHeliFlight(false)
+    });
+
+    // Jalan batu menghubungkan Helipad B -> Altar Pulau -> Mercusuar & Gazebo
+    this.box(16, 0.06, 4.2, m.road, 75, DECK_Y + 0.02, -105, { cast: false });
+    this.box(4.2, 0.06, 15, m.road, 78, DECK_Y + 0.025, -100, { cast: false });
+
+    // Mercusuar (Lighthouse) ikonik belang merah-putih dengan lampu sorot berputar!
+    const lhX = 87;
+    const lhZ = -114;
+    const lhG = new THREE.Group();
+    lhG.position.set(lhX, DECK_Y, lhZ);
+    this.group.add(lhG);
+    const lhRed = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+    const lhWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+    for (let seg = 0; seg < 6; seg++) {
+      const rBot = 3.0 - seg * 0.24;
+      const rTop = 2.76 - seg * 0.24;
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, 2.8, 18), seg % 2 === 0 ? lhWhite : lhRed);
+      cyl.position.y = 1.4 + seg * 2.8;
+      lhG.add(cyl);
+    }
+    const deckGal = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.1, 0.45, 18), m.dark);
+    deckGal.position.y = 17.0;
+    lhG.add(deckGal);
+    const lampGlass = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.45, 1.45, 2.2, 16),
+      new THREE.MeshBasicMaterial({ color: 0xfff3a8, transparent: true, opacity: 0.85 })
+    );
+    lampGlass.position.y = 18.3;
+    lhG.add(lampGlass);
+    const lhCap = new THREE.Mesh(new THREE.ConeGeometry(1.85, 1.8, 16), lhRed);
+    lhCap.position.y = 20.3;
+    lhG.add(lhCap);
+
+    // Berkas cahaya Mercusuar 3D berputar menyapu lautan!
+    const beamPivot = new THREE.Group();
+    beamPivot.position.y = 18.3;
+    lhG.add(beamPivot);
+    const beamMat = new THREE.MeshBasicMaterial({ color: 0xffe878, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+    for (const dir of [-1, 1]) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(3.8, 28, 14, 1, true), beamMat);
+      cone.rotation.z = dir * (Math.PI / 2);
+      cone.position.x = dir * 14.5;
+      beamPivot.add(cone);
+    }
+    this.lighthouseBeam = beamPivot;
+    this.addColliderBox(lhX - 3.1, DECK_Y, lhZ - 3.1, lhX + 3.1, DECK_Y + 18, lhZ + 3.1);
+
+    // Gazebo Kayu Santai di sisi tenggara Pulau 2 (x = 83, z = -93)
+    const gzX = 83;
+    const gzZ = -93;
+    this.box(7.0, 0.36, 7.0, m.darkWood, gzX, DECK_Y + 0.18, gzZ, { cast: false });
+    this.addColliderBox(gzX - 3.6, DECK_Y - 0.2, gzZ - 3.6, gzX + 3.6, DECK_Y + 0.36, gzZ + 3.6);
+    for (const dx of [-3.1, 3.1]) {
+      for (const dz of [-3.1, 3.1]) {
+        this.box(0.28, 3.8, 0.28, m.vermilion, gzX + dx, DECK_Y + 2.1, gzZ + dz, { cast: false });
+      }
+    }
+    const gzRoof = new THREE.Mesh(new THREE.ConeGeometry(5.6, 2.1, 4), m.darkRoof);
+    gzRoof.rotation.y = Math.PI / 4;
+    gzRoof.position.set(gzX, DECK_Y + 4.9, gzZ);
+    this.group.add(gzRoof);
+
+    // Altar Berkah Pulau Rahasia di tengah Pulau 2 (x = 76, z = -106)
+    const shX = 76;
+    const shZ = -106;
+    const shBase = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 2.1, 0.9, 12), m.stone);
+    shBase.position.set(shX, DECK_Y + 0.45, shZ);
+    this.group.add(shBase);
+    this.addColliderBox(shX - 1.6, DECK_Y, shZ - 1.6, shX + 1.6, DECK_Y + 1.8, shZ + 1.6);
+    this.islandShrineHolo = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.62, 0),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x22c55e, emissiveIntensity: 1.4, roughness: 0.15 })
+    );
+    this.islandShrineHolo.position.set(shX, DECK_Y + 2.2, shZ);
+    this.group.add(this.islandShrineHolo);
+    const shLbl = makeLabelSprite(['ALTAR PULAU MERCUSUAR', '[E] Klaim Berkah Pulau (+CUDA & Heal)'], { accent: '#22c55e', titleColor: '#15803d', lineHeight: 0.36 });
+    shLbl.position.set(shX, DECK_Y + 3.6, shZ);
+    this.group.add(shLbl);
+    this.interactables.push({
+      id: 'island2-shrine',
+      pos: new THREE.Vector3(shX, DECK_Y, shZ + 2.3),
+      radius: 3.4,
+      label: () => (this.islandShrineClaimed ? '[E] Pulihkan HP 100% di Altar Pulau' : '[E] Klaim Berkah Pulau (+300×Gen CUDA & +100×Gen Scrap & Heal)'),
+      action: () => {
+        const g = this.game;
+        const p = g.player;
+        if (p) {
+          p.hp = p.maxHp;
+          p.stamina = 100;
+          g.combat.spawnDamageNumber(p.pos, 'HP PENUH!', 'heal');
+        }
+        if (g.coop && g.coop.active && g.player2) {
+          g.player2.hp = g.player2.maxHp;
+          g.player2.stamina = 100;
+          g.combat.spawnDamageNumber(g.player2.pos, 'HP PENUH!', 'heal');
+        }
+        g.combat.spawnBurst(new THREE.Vector3(shX, DECK_Y + 2.0, shZ), 0x22c55e, 18, 7, 0.85);
+        if (!this.islandShrineClaimed) {
+          this.islandShrineClaimed = true;
+          const gen = g.data.activeGen || 1;
+          const cBonus = 300 * gen;
+          const sBonus = 100 * gen;
+          g.data.cuda += cBonus;
+          g.data.scrap += sBonus;
+          g.audio.victory();
+          g.ui.popup({
+            kicker: 'BERKAH PULAU MERCUSUAR!',
+            title: `+${formatNum(cBonus)} CUDA & +${formatNum(sBonus)} Scrap`,
+            sub: 'HP & Stamina pulih 100%!',
+            color: '#22c55e'
+          });
+        } else {
+          g.audio.pickup();
+          g.ui.toast('HP & Stamina pulih 100%!');
+        }
+      }
+    });
+
+    // 3 Peti Harta Pulau di sekeliling Pulau 2
+    const chestCoords = [[83, -93], [72, -119], [91, -104]];
+    chestCoords.forEach(([cx, cz], idx) => {
+      const cy = idx === 0 ? DECK_Y + 0.36 : DECK_Y;
+      const cg = new THREE.Group();
+      cg.position.set(cx, cy, cz);
+      this.group.add(cg);
+      this.box(1.3, 0.72, 0.9, m.darkWood, 0, 0.36, 0, { parent: cg, cast: false });
+      const band = this.box(1.36, 0.14, 0.96, m.gold, 0, 0.56, 0, { parent: cg, cast: false });
+      const clbl = makeLabelSprite(['PETI PULAU', '[E] Buka'], { accent: '#f5b81d', titleColor: '#b45309', lineHeight: 0.32 });
+      clbl.position.set(0, 1.55, 0);
+      cg.add(clbl);
+      let opened = false;
+      this.interactables.push({
+        id: 'island2-chest-' + idx,
+        pos: new THREE.Vector3(cx, cy, cz),
+        radius: 3.1,
+        label: () => (opened ? '' : '[E] Buka Peti Harta Pulau'),
+        action: () => {
+          if (opened) return;
+          opened = true;
+          band.visible = false;
+          clbl.visible = false;
+          const gen = this.game.data.activeGen || 1;
+          const c = 120 * gen;
+          const s = 60 * gen;
+          this.game.data.cuda += c;
+          this.game.data.scrap += s;
+          if (idx % 2 === 0) this.game.data.consumables.repair++;
+          else this.game.data.consumables.energy++;
+          this.game.audio.chest();
+          this.game.combat.spawnBurst(new THREE.Vector3(cx, cy + 0.9, cz), 0xffdf6b, 16, 6, 0.75);
+          this.game.ui.popup({
+            kicker: 'PETI PULAU DIBUKA',
+            title: `+${formatNum(c)} CUDA & +${formatNum(s)} Scrap`,
+            sub: idx % 2 === 0 ? '+1 Repair Kit' : '+1 Energy Drink',
+            color: '#f5b81d'
+          });
+        }
+      });
+    });
+
+    // Rumpun bambu & lentera batu menghiasi Pulau 2
+    const bCulm = new THREE.CylinderGeometry(0.085, 0.125, 1, 8);
+    const bLeaf = new THREE.PlaneGeometry(2.8, 2.4);
+    for (const [tx, tz] of [[63, -118], [92, -98], [67, -89], [80, -121]]) {
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2 + tx * 0.15;
+        const r = k === 0 ? 0 : 0.7 + (k % 3) * 0.45;
+        const bx = tx + Math.cos(a) * r;
+        const bz = tz + Math.sin(a) * r;
+        const h = 7.2 + (k % 4) * 1.5;
+        const st = new THREE.Mesh(bCulm, m.bambooCulm);
+        st.scale.set(1, h, 1);
+        st.position.set(bx, DECK_Y + h * 0.5, bz);
+        st.rotation.set(((k % 3) - 1) * 0.04, a, (((k + 1) % 3) - 1) * 0.04);
+        this.group.add(st);
+        if (k % 2 === 0) {
+          for (const ry of [a, a + Math.PI * 0.5]) {
+            const lf = new THREE.Mesh(bLeaf, m.bambooLeaf);
+            lf.position.set(bx, DECK_Y + h * 0.88, bz);
+            lf.rotation.set(0.18, ry, 0);
+            this.group.add(lf);
+          }
+        }
+      }
+      this.addColliderBox(tx - 1.0, DECK_Y, tz - 1.0, tx + 1.0, DECK_Y + 6, tz + 1.0);
+    }
+    this._buildStoneLantern(70, -104);
+    this._buildStoneLantern(81, -109);
+    this._buildStoneLantern(78, -96);
+
+    // 3. HELIKOPTER 3D YANG BISA DITERBANGKAN ANTARA HELIPAD HUB <-> PULAU 2!
+    const hMesh = this._buildHelicopterMesh();
+    hMesh.group.position.copy(hubPad);
+    hMesh.group.rotation.y = Math.PI * 0.78; // Menghadap ke Pulau Mercusuar di Timur-Utara
+    this.group.add(hMesh.group);
+
+    this.heli = {
+      group: hMesh.group,
+      mainRotor: hMesh.mainRotor,
+      tailRotor: hMesh.tailRotor,
+      blurMat: hMesh.blurMat,
+      hubPos: hubPad.clone(),
+      islandPos: islPad.clone(),
+      fromPos: hubPad.clone(),
+      toPos: islPad.clone(),
+      flying: false,
+      toIsland: true,
+      atIsland: false,
+      t: 0,
+      dur: 4.6,
+      rotorSpeed: 0
+    };
+  }
+
+  isHeliUnlocked(data) {
+    if (!data || !data.cleared) return false;
+    return Object.values(data.cleared).some((v) => Number(v) >= 1);
+  }
+
+  _refreshHelipad(data) {
+    const unlocked = this.isHeliUnlocked(data);
+    this.heliUnlocked = unlocked;
+    if (!unlocked) this.resetHeli();
+    if (this.heliPadRingMat) {
+      this.heliPadRingMat.color.setHex(unlocked ? 0x22c55e : 0xe11d48);
+      this.heliPadRingMat.emissive.setHex(unlocked ? 0x16a34a : 0xe11d48);
+    }
+    if (this.heliHubLabel) {
+      setLabelSprite(
+        this.heliHubLabel,
+        unlocked
+          ? ['HELIPAD BINUSIAN LAB', 'TERBUKA \u2713 \u2022 Helikopter Siap!', '[E] Terbang ke Pulau Mercusuar']
+          : ['HELIPAD BINUSIAN LAB', 'TERKUNCI', 'Selesaikan Portal Stage 1 dulu!'],
+        {
+          accent: unlocked ? '#22c55e' : '#e11d48',
+          titleColor: unlocked ? '#15803d' : '#e11d48',
+          lineHeight: 0.42
+        }
+      );
+    }
+  }
+
+  startHeliFlight(toIsland) {
+    if (!this.heli || this.heli.flying) return;
+    if (toIsland && !this.heliUnlocked) {
+      if (this.game && this.game.audio) this.game.audio.error();
+      if (this.game && this.game.ui) {
+        this.game.ui.toast('Helikopter terkunci! Selesaikan Dungeon Portal Stage 1 (Memory Lane) dulu!', 3200);
+      }
+      return;
+    }
+    const h = this.heli;
+    h.toIsland = !!toIsland;
+    h.fromPos.copy(toIsland ? h.hubPos : h.islandPos);
+    h.toPos.copy(toIsland ? h.islandPos : h.hubPos);
+    h.group.position.copy(h.fromPos);
+    h.flying = true;
+    h.t = 0;
+
+    if (this.game && this.game.player) {
+      this.game.player.root.visible = false;
+      this.game.player.blob.visible = false;
+      this.game.player.vel.set(0, 0, 0);
+    }
+    if (this.game && this.game.coop && this.game.coop.active && this.game.player2) {
+      this.game.player2.root.visible = false;
+      this.game.player2.blob.visible = false;
+      this.game.player2.vel.set(0, 0, 0);
+    }
+    if (this.game && this.game.audio && this.game.audio.heliFlight) this.game.audio.heliFlight();
+    if (this.game && this.game.ui) {
+      this.game.ui.toast(
+        toIsland
+          ? 'Helikopter lepas landas menuju Pulau Mercusuar (Pulau 2)...'
+          : 'Helikopter lepas landas kembali ke Binusian Lab...',
+        3200
+      );
+    }
+  }
+
+  isHeliRiding() {
+    return !!(this.heli && this.heli.flying);
+  }
+
+  resetHeli() {
+    if (!this.heli) return;
+    this.heli.flying = false;
+    this.heli.atIsland = false;
+    this.heli.t = 0;
+    this.heli.group.position.copy(this.heli.hubPos);
+    this.heli.group.rotation.set(0, Math.PI * 0.78, 0);
+  }
+
   _buildTsushimaNature() {
     // HUTAN BAMBU ARASHIYAMA / TSUSHIMA (menggantikan seluruh pohon berdaun bulat & bush besar!)
     const m = this.mats;
@@ -2181,6 +2773,27 @@ export class HubWorld {
         if (Math.abs(bx) > 82 || bz > 82 || bz < -46 || isClearZone(bx, bz)) continue;
         const h = 10.5 + (k % 5) * 1.35;
         addBambooStalk(bx, bz, h, 0.95 + (k % 3) * 0.15, ((k % 5) - 2) * 0.024, (((k + 1) % 5) - 2) * 0.024, (gIdx + k) % 4, k % 2 === 0);
+      }
+    }
+
+    // 4. Dinding Hutan Bambu Lebat mengelilingi batas barat, timur, & selatan map (menggantikan seluruh kubah bukit/bush luar!)
+    for (let ring = 0; ring < 3; ring++) {
+      const offset = 86 + ring * 11;
+      // Sisi Barat (x = -86..-108) dan Sisi Timur (x = +86..+108)
+      for (const side of [-1, 1]) {
+        for (let z = -44; z <= 96; z += 4.6) {
+          const jx = side * (offset + ((Math.abs(z * 7 + ring * 13)) % 5));
+          const jz = z + ((Math.abs(z * 3 + ring * 5)) % 3) - 1.5;
+          const h = 14.0 + ((Math.abs(Math.round(z)) + ring * 3) % 8) * 1.35;
+          addBambooStalk(jx, jz, h, 1.1 + (ring * 0.14), ((ring % 3) - 1) * 0.02, side * 0.022, (Math.abs(Math.round(z)) + ring) % 4, (Math.round(z) + ring) % 2 === 0);
+        }
+      }
+      // Sisi Selatan (z = 86..108, memanjang dari barat ke timur)
+      for (let x = -96; x <= 96; x += 4.6) {
+        const jx = x + ((Math.abs(x * 5 + ring * 7)) % 3) - 1.5;
+        const jz = offset + ((Math.abs(x * 7 + ring * 11)) % 5);
+        const h = 14.5 + ((Math.abs(Math.round(x)) + ring * 2) % 8) * 1.35;
+        addBambooStalk(jx, jz, h, 1.12 + (ring * 0.14), 0.02, ((ring % 3) - 1) * 0.022, (Math.abs(Math.round(x)) + ring) % 4, (Math.round(x) + ring) % 2 === 0);
       }
     }
 
@@ -2951,6 +3564,7 @@ export class HubWorld {
   refresh(data) {
     this._refreshPortals(data);
     this._refreshPedestals(data);
+    this._refreshHelipad(data);
     this._drawGenTerminal(data);
     this.npc.mark.visible = !data.flags.tutorialDone;
     this.monitor.dirty = true;
@@ -2962,6 +3576,8 @@ export class HubWorld {
     let bd = Infinity;
     for (const it of this.interactables) {
       if (Math.abs(p.y - it.pos.y) > 4.2) continue;
+      const lbl = it.label ? it.label() : '';
+      if (!lbl) continue;
       const dx = p.x - it.pos.x;
       const dz = p.z - it.pos.z;
       const d = Math.sqrt(dx * dx + dz * dz);
@@ -3012,6 +3628,13 @@ export class HubWorld {
           game.player.root.position.copy(game.player.pos);
           if (game.player.blob) game.player.blob.position.set(0, lift.y + 0.32, lift.liftZ);
         }
+        if (game.coop && game.coop.active && game.player2) {
+          game.player2.pos.set(0.95, lift.y + 0.30, lift.liftZ);
+          game.player2.vel.set(0, 0, 0);
+          game.player2.onGround = true;
+          game.player2.root.position.copy(game.player2.pos);
+          if (game.player2.blob) game.player2.blob.position.set(0.95, lift.y + 0.32, lift.liftZ);
+        }
         if (u >= 1) {
           lift.moving = false;
           if (game.audio) game.audio.pickup();
@@ -3032,6 +3655,15 @@ export class HubWorld {
             game.player.root.position.copy(game.player.pos);
             if (game.player.blob) game.player.blob.position.set(game.player.pos.x, game.player.pos.y + 0.02, game.player.pos.z);
           }
+          if (game.coop && game.coop.active && game.player2) {
+            game.player2.pos.set(1.8, game.player.pos.y, game.player.pos.z);
+            game.player2.facing = game.player.facing;
+            game.player2.vel.set(0, 0, 0);
+            game.player2.onGround = true;
+            game.player2.root.position.copy(game.player2.pos);
+            game.player2.root.rotation.y = game.player2.facing;
+            if (game.player2.blob) game.player2.blob.position.set(game.player2.pos.x, game.player2.pos.y + 0.02, game.player2.pos.z);
+          }
         }
       } else if (this.liftGear) {
         this.liftGear.rotation.z += dt * 0.45;
@@ -3048,6 +3680,121 @@ export class HubWorld {
       if (this.skinCrystalRing) {
         this.skinCrystalRing.rotation.x = Math.PI * 0.32 + Math.sin(t * 1.6) * 0.25;
         this.skinCrystalRing.rotation.y -= dt * 1.9;
+      }
+    }
+    // Animasi Helipad, Windsock, Mercusuar, Altar Pulau 2, & Penerbangan Helikopter 3D!
+    if (this.windsock) {
+      this.windsock.rotation.y = Math.sin(t * 3.8) * 0.22;
+    }
+    if (this.lighthouseBeam) {
+      this.lighthouseBeam.rotation.y += dt * 0.85;
+    }
+    if (this.islandShrineHolo) {
+      this.islandShrineHolo.rotation.y += dt * 1.6;
+      this.islandShrineHolo.position.y = 2.45 + Math.sin(t * 2.5) * 0.18;
+    }
+    for (const bc of this.heliBeacons) {
+      const blink = Math.sin(t * 5.2 + bc.phase) > 0;
+      bc.mat.color.setHex(blink ? 0xfef08a : 0x854d0e);
+    }
+    if (this.heli) {
+      const h = this.heli;
+      const targetSpd = h.flying ? 26.0 : (this.heliUnlocked ? 7.5 : 0);
+      h.rotorSpeed += (targetSpd - h.rotorSpeed) * Math.min(1, dt * 3.5);
+      h.mainRotor.rotation.y += dt * h.rotorSpeed;
+      h.tailRotor.rotation.x += dt * h.rotorSpeed * 1.4;
+      h.blurMat.opacity = Math.max(0, Math.min(0.32, (h.rotorSpeed - 10) / 48));
+
+      if (h.flying) {
+        h.t += dt;
+        const u = Math.min(1, h.t / h.dur);
+        const dx = h.toPos.x - h.fromPos.x;
+        const dz = h.toPos.z - h.fromPos.z;
+        const travelYaw = Math.atan2(dx, dz);
+        let curX = h.fromPos.x;
+        let curY = h.fromPos.y;
+        let curZ = h.fromPos.z;
+        let pitch = 0;
+        let roll = 0;
+
+        if (u < 0.22) {
+          // Fase 1: Lepas landas vertikal mulus
+          const f = u / 0.22;
+          const s = f * f * (3 - 2 * f);
+          curY = h.fromPos.y + s * 17.5;
+          pitch = -0.05 * s;
+        } else if (u < 0.78) {
+          // Fase 2: Terbang meluncur melintasi Laut Utara dengan lengkungan elegan!
+          const f = (u - 0.22) / 0.56;
+          const s = f * f * (3 - 2 * f);
+          curX = h.fromPos.x + dx * s;
+          curZ = h.fromPos.z + dz * s;
+          curY = h.fromPos.y + 17.5 + Math.sin(f * Math.PI) * 5.5;
+          pitch = 0.16 * Math.sin(f * Math.PI);
+          roll = Math.sin(f * Math.PI * 2) * 0.08;
+        } else {
+          // Fase 3: Mendarat halus tepat di atas huruf "H" Helipad tujuan
+          const f = (u - 0.78) / 0.22;
+          const s = f * f * (3 - 2 * f);
+          curX = h.toPos.x;
+          curZ = h.toPos.z;
+          curY = h.toPos.y + (1 - s) * 17.5;
+          pitch = -0.04 * (1 - s);
+        }
+
+        h.group.position.set(curX, curY, curZ);
+        h.group.rotation.set(pitch, travelYaw, roll);
+
+        if (game.player) {
+          game.player.pos.set(curX, curY + 1.2, curZ);
+          game.player.vel.set(0, 0, 0);
+          game.player.root.position.copy(game.player.pos);
+        }
+        if (game.coop && game.coop.active && game.player2) {
+          game.player2.pos.set(curX, curY + 1.2, curZ);
+          game.player2.vel.set(0, 0, 0);
+          game.player2.root.position.copy(game.player2.pos);
+        }
+
+        if (u >= 1) {
+          h.flying = false;
+          h.atIsland = h.toIsland;
+          h.group.position.copy(h.toPos);
+          h.group.rotation.set(0, h.toIsland ? -Math.PI * 0.22 : Math.PI * 0.78, 0);
+          if (game.audio) game.audio.pickup();
+          if (game.player) {
+            const dropZ = h.toPos.z + 5.6;
+            game.player.pos.set(h.toPos.x, h.toPos.y + 0.05, dropZ);
+            game.player.vel.set(0, 0, 0);
+            game.player.onGround = true;
+            game.player.facing = h.toIsland ? Math.PI * 0.35 : 0;
+            game.player.root.position.copy(game.player.pos);
+            game.player.root.rotation.y = game.player.facing;
+            game.player.root.visible = !(game.camRig && game.camRig.firstPerson);
+            game.player.blob.visible = !(game.camRig && game.camRig.firstPerson);
+            if (game.player.blob) game.player.blob.position.set(game.player.pos.x, game.player.pos.y + 0.02, game.player.pos.z);
+          }
+          if (game.coop && game.coop.active && game.player2) {
+            const dropZ = h.toPos.z + 5.6;
+            game.player2.pos.set(h.toPos.x + 2.0, h.toPos.y + 0.05, dropZ);
+            game.player2.vel.set(0, 0, 0);
+            game.player2.onGround = true;
+            game.player2.facing = h.toIsland ? Math.PI * 0.35 : 0;
+            game.player2.root.position.copy(game.player2.pos);
+            game.player2.root.rotation.y = game.player2.facing;
+            game.player2.root.visible = !(game.camRig2 && game.camRig2.firstPerson);
+            game.player2.blob.visible = !(game.camRig2 && game.camRig2.firstPerson);
+            if (game.player2.blob) game.player2.blob.position.set(game.player2.pos.x, game.player2.pos.y + 0.02, game.player2.pos.z);
+          }
+          if (game.ui) {
+            game.ui.toast(
+              h.toIsland
+                ? 'Tiba di Pulau Mercusuar (Pulau 2)! Jelajahi Mercusuar, Altar Berkah, & 3 Peti Harta!'
+                : 'Tiba kembali di Helipad Binusian Lab!',
+              3400
+            );
+          }
+        }
       }
     }
 

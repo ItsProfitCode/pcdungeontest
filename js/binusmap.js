@@ -374,16 +374,24 @@ export class BinusMapWorld {
     emblem.position.set(22.8, 7.6, zBase + 11.1);
     this.group.add(emblem);
 
-    // 4. Planter Hijau & Pohon Palem Tropis sepanjang depan podium (persis kanan bawah foto!)
+    // 4. Planter Bambu Hijau Modern sepanjang depan podium kampus BINUS (bebas bola bush bulat!)
+    const bamMat = new THREE.MeshStandardMaterial({ color: 0x4f9438, roughness: 0.5 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x62ad3a, roughness: 0.6, side: THREE.DoubleSide });
     for (const px of [-20, -12, -4, 4, 24, 28, 32]) {
       this._box(2.6, 0.7, 2.2, m.white, px, 0.35, zBase + 12.2, true);
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 3.6, 8), m.trunk);
-      trunk.position.set(px, 2.2, zBase + 12.2);
-      this.group.add(trunk);
-      const leaves = new THREE.Mesh(new THREE.SphereGeometry(1.5, 12, 8), m.green);
-      leaves.scale.set(1.2, 0.65, 1.2);
-      leaves.position.set(px, 4.3, zBase + 12.2);
-      this.group.add(leaves);
+      for (let k = 0; k < 4; k++) {
+        const ox = (k - 1.5) * 0.45;
+        const oz = (k % 2 === 0 ? -0.28 : 0.28);
+        const bh = 4.2 + (k % 3) * 0.9;
+        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.09, bh, 8), bamMat);
+        stalk.position.set(px + ox, 0.7 + bh * 0.5, zBase + 12.2 + oz);
+        stalk.rotation.z = (k - 1.5) * 0.04;
+        this.group.add(stalk);
+        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 5), leafMat);
+        frond.position.set(px + ox, 0.7 + bh, zBase + 12.2 + oz);
+        frond.rotation.set(0.3, k * 1.2, (k - 1.5) * 0.25);
+        this.group.add(frond);
+      }
     }
 
     // Monumen Tugu "BINUS UNIVERSITY" di tengah plaza depan
@@ -697,16 +705,21 @@ export class BinusMapWorld {
       h.rotation.y += dt * 1.3;
       h.rotation.x += dt * 0.5;
     }
-    const player = this.game.player;
+    const players = (this.game.coop && this.game.coop.active && this.game.player2)
+      ? [this.game.player, this.game.player2] : [this.game.player];
     for (const jp of this.jumpPads) {
       if (jp.cd > 0) jp.cd -= dt;
-      const d = Math.hypot(player.pos.x - jp.x, player.pos.z - jp.z);
-      if (d < 1.5 && player.pos.y < 0.8 && jp.cd <= 0) {
-        player.vel.y = 16.5;
-        player.onGround = false;
-        jp.cd = 0.8;
-        this.game.audio.jump();
-        this.game.combat.spawnBurst(player.pos, 0x0090da, 10, 5, 0.6);
+      if (jp.cd > 0) continue;
+      for (const pl of players) {
+        const d = Math.hypot(pl.pos.x - jp.x, pl.pos.z - jp.z);
+        if (d < 1.5 && pl.pos.y < 0.8) {
+          pl.vel.y = 16.5;
+          pl.onGround = false;
+          jp.cd = 0.45;
+          this.game.audio.jump();
+          this.game.combat.spawnBurst(pl.pos, 0x0090da, 10, 5, 0.6);
+          break;
+        }
       }
     }
   }

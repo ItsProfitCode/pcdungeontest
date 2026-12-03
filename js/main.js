@@ -1,16 +1,16 @@
-// main.js — entry point & game loop lengkap STEAL A PC 3D (Hub, Dungeon 1-4, Combat, Boss Jensen, PC Build, UI, Save, Audio).
+// main.js — entry point & game loop lengkap STEAL A PC (Hub, Dungeon 1-6, Combat, Boss Jensen, PC Build, UI, Save, Audio).
 import * as THREE from 'three';
 import {
-  ROLES, GENS, STAGES, SLOTS, MAX_GEN, MAX_STAGE, DUPLICATE_CUDA_PER_GEN, RARITIES,
-  SKINS, DEFAULT_SKIN,
+  ROLES, ROLE_ORDER, GENS, STAGES, SLOTS, MAX_GEN, MAX_STAGE, DUPLICATE_CUDA_PER_GEN, RARITIES,
+  SKINS, SKIN_ORDER, DEFAULT_SKIN,
   componentName, computeCudaRate, computeTotalCudaRate, computeStats, isStageUnlocked,
   upgradeCost, sellValue, formatNum, isFreeAimRole, generateEquipment
 } from './items.js';
 import { SaveSystem, defaultSave, computeOffline } from './save.js';
 import { AudioSys } from './audio.js';
 import { UI } from './ui.js';
-import { Input, Player, CameraRig } from './player.js';
-import { HubWorld } from './world.js';
+import { Input, Player2Input, Player, CameraRig } from './player.js';
+import { HubWorld, makeLabelSprite } from './world.js';
 import { CombatSys } from './combat.js';
 import { EnemyManager } from './enemies.js';
 import { DungeonWorld } from './dungeon.js';
@@ -19,7 +19,7 @@ import { F1MuseumWorld } from './f1map.js';
 import { BinusMapWorld } from './binusmap.js';
 
 const INTRO_LINES = [
-  { title: true, html: 'STEAL A PC <span>3D</span>' },
+  { title: true, html: 'STEAL A <span>PC</span>' },
   { text: 'Jensen Huang telah menyegel seluruh komponen PC impian di dalam 4 dungeon Silicon Realm.' },
   { text: 'RAM, Casing, Prosesor, dan GPU terkuat dijaga ketat oleh pasukan mesin dan boss berbahaya.' },
   { text: 'Sebagai seorang Builder di Binusian Lab, tugasmu adalah merebut kembali setiap komponen.' },
@@ -57,6 +57,20 @@ class Game {
     this.binusMap = null;
     this.player = null;
     this.camRig = null;
+    this.player2 = null;
+    this.camera2 = null;
+    this.camRig2 = null;
+    this.input2 = null;
+    this.p1Tag = null;
+    this.p2Tag = null;
+    this.coop = {
+      active: false,
+      mode: 'kbm_pad',
+      p2Role: 'sword',
+      p2Skin: DEFAULT_SKIN,
+      p1RespawnT: 0,
+      p2RespawnT: 0
+    };
     this.combat = null;
     this.enemies = null;
 
@@ -128,6 +142,34 @@ class Game {
     this.player.onLand = () => this.audio.land();
     this.camRig = new CameraRig(this.camera);
 
+    // Player 2 & Kamera kedua untuk mode Offline Co-Op Split Screen (2P)
+    this.camera2 = new THREE.PerspectiveCamera(70, (window.innerWidth * 0.5) / Math.max(1, window.innerHeight), 0.1, 460);
+    this.player2 = new Player(this.scene);
+    this.player2.onJump = () => this.audio.jump();
+    this.player2.onDoubleJump = () => {
+      this.audio.attack('sword');
+      this.audio.jump();
+      this.combat.spawnShockwave(this.player2.pos, 2.6, 0x38bdf8, 0.28);
+      this.combat.spawnBurst(this.player2.pos.clone().add(new THREE.Vector3(0, 0.25, 0)), 0x38bdf8, 16, 7.5, 0.75, 5);
+      if (this.camRig2) this.camRig2.shake(0.16);
+      if (this.input2) this.input2.rumble(75, 0.35, 0.45);
+    };
+    this.player2.onLand = () => this.audio.land();
+    this.player2.root.visible = false;
+    this.player2.blob.visible = false;
+    this.camRig2 = new CameraRig(this.camera2);
+    this.input2 = new Player2Input(this.input);
+
+    // Penanda 3D melayang "P1" & "P2" agar rekan tim selalu terlihat jelas di Split Screen
+    this.p1Tag = makeLabelSprite(['P1'], { accent: '#76b900', bg: '#76b900', titleColor: '#ffffff', lineHeight: 0.36 });
+    this.p1Tag.position.set(0, 2.68, 0);
+    this.p1Tag.visible = false;
+    this.player.root.add(this.p1Tag);
+    this.p2Tag = makeLabelSprite(['P2'], { accent: '#0284c7', bg: '#0284c7', titleColor: '#ffffff', lineHeight: 0.36 });
+    this.p2Tag.position.set(0, 2.68, 0);
+    this.p2Tag.visible = false;
+    this.player2.root.add(this.p2Tag);
+
     this.ui.setLoading(0.85, this.ui.randomTip());
     this.combat = new CombatSys(this);
     this.enemies = new EnemyManager(this);
@@ -174,18 +216,156 @@ class Game {
     const h = Math.max(1, window.innerHeight);
     this._lastW = w;
     this._lastH = h;
+    const coopOn = !!(this.coop && this.coop.active);
     if (this.camera) {
-      this.camera.aspect = w / h;
+      this.camera.aspect = coopOn ? ((w * 0.5) / h) : (w / h);
       this.camera.updateProjectionMatrix();
+    }
+    if (this.camera2) {
+      this.camera2.aspect = (w * 0.5) / h;
+      this.camera2.updateProjectionMatrix();
     }
     // Batasi resolusi render internal ke Full HD (1920x1080) sambil tetap mengisi 100% layar penuh tanpa terpotong!
     const maxW = quality === 'low' ? 1280 : quality === 'high' ? 1600 : 1920;
     const maxH = quality === 'low' ? 720 : quality === 'high' ? 900 : 1080;
-    const baseDpr = Math.min(window.devicePixelRatio || 1, quality === 'fhd' ? 1.25 : 1);
+    const baseDpr = Math.min(window.devicePixelRatio || 1, coopOn ? 1 : (quality === 'fhd' ? 1.25 : 1));
     const scale = Math.min(1, maxW / (w * baseDpr), maxH / (h * baseDpr));
     this.renderer.setPixelRatio(Math.max(0.65, baseDpr * scale));
     this.renderer.setSize(w, h, false);
+    this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, w, h);
+  }
+
+  _renderFrame() {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    const split = !!(this.coop && this.coop.active && this.camera2 && this.state !== 'menu' && this.state !== 'intro');
+    if (split) {
+      const half = Math.floor(w * 0.5);
+      const rightW = w - half;
+      this.renderer.setScissorTest(true);
+
+      // Layar Kiri = Player 1
+      this.camera.aspect = half / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setViewport(0, 0, half, h);
+      this.renderer.setScissor(0, 0, half, h);
+      this.renderer.render(this.scene, this.camera);
+
+      // Layar Kanan = Player 2
+      this.camera2.aspect = rightW / h;
+      this.camera2.updateProjectionMatrix();
+      this.renderer.setViewport(half, 0, rightW, h);
+      this.renderer.setScissor(half, 0, rightW, h);
+      this.renderer.render(this.scene, this.camera2);
+
+      this.renderer.setScissorTest(false);
+    } else {
+      this.renderer.setScissorTest(false);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setViewport(0, 0, w, h);
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  _syncPlayer2At(basePos, yaw) {
+    if (!this.coop.active || !this.player2) return;
+    const p2Data = { ...this.data, role: this.coop.p2Role };
+    const st2 = computeStats(p2Data);
+    this.player2.setRole(this.coop.p2Role);
+    this.player2.setSkin(this.coop.p2Skin || DEFAULT_SKIN);
+    this.combat.resetForRoleP2(this.coop.p2Role);
+    this.player2.maxHp = st2.maxHp;
+    this.player2.hp = st2.maxHp;
+    this.player2.carrying = false;
+    this.coop.p1RespawnT = 0;
+    this.coop.p2RespawnT = 0;
+    const spawn2 = new THREE.Vector3(basePos.x + 2.1, basePos.y, basePos.z);
+    this.player2.reset(spawn2, yaw);
+    this.player2.root.visible = !this.camRig2.firstPerson;
+    this.player2.blob.visible = !this.camRig2.firstPerson;
+    this.camRig2.snapBehind(yaw, 0.22);
+  }
+
+  selectRoleP2(roleId) {
+    if (!ROLES[roleId] || !this.player2) return;
+    if (this.coop.p2Role === roleId) {
+      this.ui.toast(`Player 2 sudah memakai Role ${ROLES[roleId].name}.`);
+      return;
+    }
+    this.coop.p2Role = roleId;
+    this.player2.setRole(roleId);
+    this.combat.resetForRoleP2(roleId);
+    const st2 = computeStats({ ...this.data, role: roleId });
+    const ratio = this.player2.maxHp > 0 ? this.player2.hp / this.player2.maxHp : 1;
+    this.player2.maxHp = st2.maxHp;
+    this.player2.hp = Math.min(st2.maxHp, Math.max(1, Math.round(st2.maxHp * ratio)));
+    this.audio.roleSelect();
+    const r = ROLES[roleId];
+    this.combat.spawnBurst(this.player2.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), r.color, 14, 6, 0.7);
+    this.ui.toast(`Player 2 berganti Role: ${r.name}! (${r.skill} / ${r.skill2})`, 2800);
+  }
+
+  startCoopSession(saveVal, mode, p1Role, p1Skin, p2Role, p2Skin) {
+    const prevSettings = this.data.settings;
+    if (saveVal === 'new') {
+      const slot = SaveSystem.pickDefaultNewSlot();
+      this.data = defaultSave('Co-Op 2P', slot);
+      this.data.settings = prevSettings;
+    } else {
+      const loaded = SaveSystem.loadSlot(Number(saveVal));
+      if (loaded) this.data = loaded;
+    }
+    if (ROLES[p1Role]) this.data.role = p1Role;
+    if (SKINS[p1Skin]) this.data.activeSkin = p1Skin;
+    SaveSystem.save(this.data);
+
+    this.coop.active = true;
+    this.coop.mode = mode || 'kbm_pad';
+    this.coop.p2Role = ROLES[p2Role] ? p2Role : 'sword';
+    this.coop.p2Skin = SKINS[p2Skin] ? p2Skin : DEFAULT_SKIN;
+    this.coop.p1RespawnT = 0;
+    this.coop.p2RespawnT = 0;
+
+    this.input.ignoreArrowKeys = true;
+    this.input.gamepadSlot = mode === 'dual_pad' ? 0 : -1;
+    this.input2.mode = this.coop.mode;
+    this.input2.releaseAll();
+
+    this._applySettings(this.data.settings);
+    this._syncPlayerWithSave();
+    this._syncPlayer2At(this.hub.spawn, this.hub.spawnYaw);
+    if (this.p1Tag) this.p1Tag.visible = true;
+    if (this.p2Tag) this.p2Tag.visible = true;
+    this.ui.setCoopMode(true);
+    this.hub.refresh(this.data);
+    this.ui.hide('coop-modal');
+    this._enterPlay(false);
+    this.ui.popup({
+      kicker: 'OFFLINE CO-OP 2P AKTIF',
+      title: 'SPLIT SCREEN SIAP!',
+      sub: `Kiri (P1): ${ROLES[this.data.role].name}  •  Kanan (P2): ${ROLES[this.coop.p2Role].name}`,
+      color: '#0284c7',
+      big: true
+    });
+  }
+
+  stopCoopSession() {
+    this.coop.active = false;
+    this.coop.p1RespawnT = 0;
+    this.coop.p2RespawnT = 0;
+    this.input.ignoreArrowKeys = false;
+    this.input.gamepadSlot = null;
+    if (this.input2) this.input2.releaseAll();
+    if (this.player2) {
+      this.player2.root.visible = false;
+      this.player2.blob.visible = false;
+    }
+    if (this.p1Tag) this.p1Tag.visible = false;
+    if (this.p2Tag) this.p2Tag.visible = false;
+    this.ui.setCoopMode(false);
+    this._applyViewportResolution(this.data.settings.quality);
   }
 
   toggleFullscreen() {
@@ -346,6 +526,7 @@ class Game {
         if (!ok) return;
       }
       this.audio.click();
+      this.stopCoopSession();
       const prevSettings = this.data.settings;
       this.data = defaultSave(rawName, this.selectedNewSlot);
       this.data.settings = prevSettings;
@@ -364,6 +545,7 @@ class Game {
           this.audio.click();
           const loaded = SaveSystem.loadSlot(slotIdx);
           if (!loaded) return;
+          this.stopCoopSession();
           this.data = loaded;
           this._applySettings(this.data.settings);
           this._syncPlayerWithSave();
@@ -427,10 +609,111 @@ class Game {
       this.ui.showMenu(SaveSystem.exists());
     });
 
-    el['btn-fullscreen'].addEventListener('click', () => {
+    // ---------- OFFLINE CO-OP SPLIT SCREEN LOBBY ----------
+    const updateCoopHints = () => {
+      const m = el['coop-mode'].value;
+      if (m === 'kbm_pad') {
+        el['coop-p1-hint'].innerHTML = '<b>Keyboard + Mouse:</b> WASD Gerak &bull; Mouse Bidik/Kamera &bull; Klik Kiri Serang &bull; Q/F Skill &bull; Spasi Lompat &bull; E Interaksi';
+        el['coop-p2-hint'].innerHTML = '<b>Controller #1</b> (L-Stick Gerak, R-Stick Kamera, RT/R2 Serang, LB/RB Skill, A/&#10005; Lompat, Y/&#9651; Interaksi) <i>atau cadangan Panah + J/L/N/U/O/P</i>';
+      } else if (m === 'dual_kbd') {
+        el['coop-p1-hint'].innerHTML = '<b>Keyboard Kiri + Mouse:</b> WASD Gerak &bull; Shift Kiri Sprint &bull; Spasi Lompat &bull; Klik Kiri Serang &bull; Q/F Skill &bull; E Interaksi';
+        el['coop-p2-hint'].innerHTML = '<b>Keyboard Kanan:</b> &#8593;&#8595;&#8592;&#8594; Gerak &bull; J/L Putar Kamera &bull; N / . / / Serang &bull; R-Shift / Enter Lompat &bull; ; Sprint &bull; U/O Skill &bull; P Interaksi &bull; [ Kamera';
+      } else {
+        el['coop-p1-hint'].innerHTML = '<b>Controller #1 (Pad 1):</b> L-Stick Gerak &bull; R-Stick Kamera &bull; RT/R2 Serang &bull; LB/RB Skill &bull; A/&#10005; Lompat &bull; Y/&#9651; Interaksi';
+        el['coop-p2-hint'].innerHTML = '<b>Controller #2 (Pad 2):</b> L-Stick Gerak &bull; R-Stick Kamera &bull; RT/R2 Serang &bull; LB/RB Skill &bull; A/&#10005; Lompat &bull; Y/&#9651; Interaksi';
+      }
+    };
+
+    const populateCoopSkins = (saveData) => {
+      const unlocked = new Set((saveData && saveData.unlockedSkins) || [DEFAULT_SKIN]);
+      const fillSkin = (sel, preferred) => {
+        const prev = preferred || sel.value || DEFAULT_SKIN;
+        sel.innerHTML = '';
+        for (const id of SKIN_ORDER) {
+          const sk = SKINS[id];
+          if (!sk) continue;
+          if (!unlocked.has(id) && sk.cost > 0) continue;
+          const opt = document.createElement('option');
+          opt.value = id;
+          opt.textContent = `${sk.name} (${sk.tag})`;
+          sel.appendChild(opt);
+        }
+        sel.value = unlocked.has(prev) ? prev : DEFAULT_SKIN;
+      };
+      fillSkin(el['coop-p1-skin'], saveData && saveData.activeSkin);
+      fillSkin(el['coop-p2-skin'], this.coop.p2Skin || DEFAULT_SKIN);
+    };
+
+    const openCoopModal = () => {
+      const recent = SaveSystem.getRecentSlots().filter((e) => e.data);
+      const saveSel = el['coop-save-select'];
+      saveSel.innerHTML = '';
+      for (const entry of recent) {
+        const opt = document.createElement('option');
+        opt.value = String(entry.slotIndex);
+        opt.textContent = `Slot ${entry.slotIndex + 1}: ${entry.data.saveName || ('Save ' + (entry.slotIndex + 1))} (Gen ${entry.data.activeGen || 1})`;
+        saveSel.appendChild(opt);
+      }
+      const newOpt = document.createElement('option');
+      newOpt.value = 'new';
+      newOpt.textContent = '+ Buat Save Baru (Co-Op 2P)';
+      saveSel.appendChild(newOpt);
+      saveSel.value = recent.length > 0 ? String(recent[0].slotIndex) : 'new';
+
+      const fillRoles = (sel, defVal) => {
+        sel.innerHTML = '';
+        for (const id of ROLE_ORDER) {
+          const r = ROLES[id];
+          const opt = document.createElement('option');
+          opt.value = id;
+          opt.textContent = `${r.name} — ${r.weapon}`;
+          sel.appendChild(opt);
+        }
+        sel.value = ROLES[defVal] ? defVal : ROLE_ORDER[0];
+      };
+      const firstSave = recent.length > 0 ? recent[0].data : null;
+      fillRoles(el['coop-p1-role'], (firstSave && firstSave.role) || 'assassin');
+      fillRoles(el['coop-p2-role'], this.coop.p2Role || 'sword');
+      populateCoopSkins(firstSave);
+      el['coop-mode'].value = this.coop.mode || 'kbm_pad';
+      updateCoopHints();
+      this._refreshCoopPadStatus();
+
+      this.ui.hide('menu');
+      this.ui.show('coop-modal');
+    };
+
+    el['coop-save-select'].addEventListener('change', () => {
+      const v = el['coop-save-select'].value;
+      const d = v === 'new' ? null : SaveSystem.loadSlot(Number(v));
+      if (d && ROLES[d.role]) el['coop-p1-role'].value = d.role;
+      populateCoopSkins(d);
+    });
+    el['coop-mode'].addEventListener('change', () => {
+      this.audio.click();
+      updateCoopHints();
+    });
+    el['btn-coop'].addEventListener('click', () => {
       this.audio.init();
       this.audio.click();
-      this.toggleFullscreen();
+      openCoopModal();
+    });
+    el['btn-coop-cancel'].addEventListener('click', () => {
+      this.audio.click();
+      this.ui.hide('coop-modal');
+      this.ui.showMenu(SaveSystem.exists());
+    });
+    el['btn-coop-start'].addEventListener('click', () => {
+      this.audio.init();
+      this.audio.click();
+      this.startCoopSession(
+        el['coop-save-select'].value,
+        el['coop-mode'].value,
+        el['coop-p1-role'].value,
+        el['coop-p1-skin'].value,
+        el['coop-p2-role'].value,
+        el['coop-p2-skin'].value
+      );
     });
 
     el['btn-controls'].addEventListener('click', () => {
@@ -445,20 +728,6 @@ class Game {
       this.ui.hide('controls-panel');
       if (this.ui.controlsReturn === 'menu') this.ui.showMenu(SaveSystem.exists());
       else if (this.ui.controlsReturn === 'pause') this.ui.showPause(this.data.settings, `Save: ${this.data.saveName || 'Save 1'} (Slot ${(this.data.slotIndex || 0) + 1})`);
-    });
-
-    el['btn-reset'].addEventListener('click', async () => {
-      this.audio.init();
-      this.audio.click();
-      const ok = await this.ui.confirm('Hapus Semua Save?', 'Semua 3 slot save, komponen PC, skin, dan inventori akan dihapus permanen.');
-      if (!ok) return;
-      SaveSystem.reset();
-      this.data = defaultSave();
-      this._applySettings(this.data.settings);
-      this._syncPlayerWithSave();
-      this.hub.refresh(this.data);
-      this.ui.showMenu(false);
-      this.ui.toast('Semua slot save berhasil dihapus.');
     });
 
     el['intro'].addEventListener('click', () => {
@@ -489,7 +758,13 @@ class Game {
       } else if (this.mode === 'binus') {
         this._teardownBinusMap();
       }
+      if (this.hub && this.hub.isHeliRiding()) {
+        this.hub.resetHeli();
+        this.player.root.visible = !this.camRig.firstPerson;
+        this.player.blob.visible = !this.camRig.firstPerson;
+      }
       SaveSystem.save(this.data);
+      this.stopCoopSession();
       this.ui.hidePause();
       this.ui.hide('hud');
       this.ui.setPrompt(null);
@@ -562,13 +837,34 @@ class Game {
     this.ui.toast(`Selamat datang, ${sn}! Tekan E untuk berinteraksi.`);
   }
 
+  _refreshCoopPadStatus() {
+    const el = this.ui.el['coop-pad-status'];
+    if (!el) return;
+    let count = 0;
+    const names = [];
+    if (navigator.getGamepads) {
+      const pads = navigator.getGamepads();
+      for (let i = 0; i < pads.length; i++) {
+        if (pads[i] && pads[i].connected) {
+          count++;
+          names.push(`Pad #${count}`);
+        }
+      }
+    }
+    el.textContent = count > 0
+      ? `Controller terdeteksi: ${count} (${names.join(', ')}) — Siap untuk Co-Op!`
+      : 'Controller terdeteksi: 0 (tekan tombol di stik jika pakai Controller, atau pilih mode 1 Keyboard Berdua)';
+  }
+
   pauseGame() {
     if (this.state !== 'playing') return;
     this.state = 'paused';
     this.canvas.classList.remove('free-aim-cursor');
     this.input.releaseAll();
+    if (this.input2) this.input2.releaseAll();
     this._exitPointerLock();
-    this.ui.showPause(this.data.settings, `Save Aktif: ${this.data.saveName || 'Save 1'} (Slot ${(this.data.slotIndex || 0) + 1})`);
+    const modeTag = this.coop.active ? ' • CO-OP 2P' : '';
+    this.ui.showPause(this.data.settings, `Save Aktif: ${this.data.saveName || 'Save 1'} (Slot ${(this.data.slotIndex || 0) + 1})${modeTag}`);
   }
 
   resumeGame() {
@@ -584,6 +880,7 @@ class Game {
     this.state = 'modal';
     this.canvas.classList.remove('free-aim-cursor');
     this.input.releaseAll();
+    if (this.input2) this.input2.releaseAll();
     this._exitPointerLock();
     this.audio.click();
     this._refreshInventoryUI();
@@ -638,6 +935,7 @@ class Game {
     this.state = 'modal';
     this.canvas.classList.remove('free-aim-cursor');
     this.input.releaseAll();
+    if (this.input2) this.input2.releaseAll();
     this._exitPointerLock();
     this.audio.click();
     this._refreshArmoryUI();
@@ -693,6 +991,7 @@ class Game {
     this.state = 'modal';
     this.canvas.classList.remove('free-aim-cursor');
     this.input.releaseAll();
+    if (this.input2) this.input2.releaseAll();
     this._exitPointerLock();
     this.audio.click();
     this._refreshSkinCatalogUI();
@@ -753,6 +1052,7 @@ class Game {
     this.state = 'modal';
     this.canvas.classList.remove('free-aim-cursor');
     this.input.releaseAll();
+    if (this.input2) this.input2.releaseAll();
     this._exitPointerLock();
     this.audio.click();
     this._refreshGenTerminalUI();
@@ -872,6 +1172,10 @@ class Game {
     el['adm-heal'].addEventListener('click', () => {
       this.player.hp = this.player.maxHp;
       this.player.stamina = 100;
+      if (this.coop.active && this.player2) {
+        this.player2.hp = this.player2.maxHp;
+        this.player2.stamina = 100;
+      }
       this.audio.pickup();
       this.combat.spawnDamageNumber(this.player.pos, 'HP PENUH!', 'heal');
     });
@@ -955,6 +1259,12 @@ class Game {
     const ratio = this.player.maxHp > 0 ? this.player.hp / this.player.maxHp : 1;
     this.player.maxHp = st.maxHp;
     this.player.hp = Math.min(st.maxHp, Math.max(1, Math.round(st.maxHp * ratio)));
+    if (this.coop.active && this.player2) {
+      const st2 = computeStats({ ...this.data, role: this.coop.p2Role });
+      const r2 = this.player2.maxHp > 0 ? this.player2.hp / this.player2.maxHp : 1;
+      this.player2.maxHp = st2.maxHp;
+      this.player2.hp = Math.min(st2.maxHp, Math.max(1, Math.round(st2.maxHp * r2)));
+    }
   }
 
   // ===================== INTERAKSI HUB =====================
@@ -1129,6 +1439,7 @@ class Game {
     this.player.reset(this.cyberMap.spawn, this.cyberMap.spawnYaw);
     this.combat.resetForRole(this.data.role);
     this.camRig.snapBehind(this.cyberMap.spawnYaw, 0.22);
+    this._syncPlayer2At(this.cyberMap.spawn, this.cyberMap.spawnYaw);
     this.audio.setMusic('dungeon');
     this.ui.setObjective(`${cfg.title} — Buka ${cfg.crateName} atau tekan E di Terminal ${cfg.raidName}!`);
 
@@ -1160,6 +1471,7 @@ class Game {
     this.player.carrying = this.data.pending.length > 0;
     this.player.reset(new THREE.Vector3(ret[0], ret[1], ret[2]), Math.PI);
     this.camRig.snapBehind(Math.PI, 0.22);
+    this._syncPlayer2At(this.player.pos, Math.PI);
     this.audio.setMusic('hub');
     this._updateObjective();
   }
@@ -1202,6 +1514,7 @@ class Game {
     this.player.reset(this.f1Map.spawn, this.f1Map.spawnYaw);
     this.combat.resetForRole(this.data.role);
     this.camRig.snapBehind(this.f1Map.spawnYaw, 0.22);
+    this._syncPlayer2At(this.f1Map.spawn, this.f1Map.spawnYaw);
     this.audio.setMusic('hub');
     this.ui.setObjective('F1 GRAND PRIX MUSEUM — Pilih mobil Ferrari/Mercedes/Red Bull/McLaren/Aston/Alpine lalu tekan E di Gerbang F1 Temple Run!');
 
@@ -1235,8 +1548,13 @@ class Game {
     this.player.carrying = this.data.pending.length > 0;
     this.player.reset(new THREE.Vector3(0, 0, 30.5), 0);
     this.camRig.snapBehind(0, 0.22);
+    this._syncPlayer2At(this.player.pos, 0);
     this.camera.fov = this.camRig.fovBase;
     this.camera.updateProjectionMatrix();
+    if (this.camera2 && this.camRig2) {
+      this.camera2.fov = this.camRig2.fovBase;
+      this.camera2.updateProjectionMatrix();
+    }
     this.audio.setMusic('hub');
     this._updateObjective();
   }
@@ -1279,6 +1597,7 @@ class Game {
     this.player.reset(this.binusMap.spawn, this.binusMap.spawnYaw);
     this.combat.resetForRole(this.data.role);
     this.camRig.snapBehind(this.binusMap.spawnYaw, 0.22);
+    this._syncPlayer2At(this.binusMap.spawn, this.binusMap.spawnYaw);
     this.audio.setMusic('hub');
     this.ui.setObjective('GEDUNG BINUS UNIVERSITY — Kunjungi Stand HIMTI, mulai Hackathon Raid, buka BINUS Tech Crate, atau kembali ke Rooftop!');
 
@@ -1311,6 +1630,7 @@ class Game {
     this.player.carrying = this.data.pending.length > 0;
     this.player.reset(new THREE.Vector3(0, 26.05, -108.5), 0);
     this.camRig.snapBehind(0, 0.22);
+    this._syncPlayer2At(this.player.pos, 0);
     this.audio.setMusic('hub');
     this._updateObjective();
   }
@@ -1364,6 +1684,7 @@ class Game {
     this.player.reset(this.dungeon.spawn, this.dungeon.spawnYaw);
     this.combat.resetForRole(this.data.role);
     this.camRig.snapBehind(this.dungeon.spawnYaw, 0.22);
+    this._syncPlayer2At(this.dungeon.spawn, this.dungeon.spawnYaw);
     this.audio.setMusic('dungeon');
 
     await this.ui.fadeTo(0, 350);
@@ -1393,6 +1714,7 @@ class Game {
     this.player.carrying = this.data.pending.length > 0;
     this.player.reset(this.hub.spawn, this.hub.spawnYaw);
     this.camRig.snapBehind(this.hub.spawnYaw, 0.22);
+    this._syncPlayer2At(this.hub.spawn, this.hub.spawnYaw);
     this.audio.setMusic('hub');
     this._updateObjective();
   }
@@ -1411,10 +1733,17 @@ class Game {
 
   onDungeonBossCleared(stageId, gen) {
     this.audio.victory();
+    const heliWasUnlocked = this.hub ? this.hub.isHeliUnlocked(this.data) : false;
     this.data.cleared[gen] = Math.max(this.data.cleared[gen] || 0, stageId);
     this.data.stats.componentsFound++;
     this.awardSkinCrystal(1);
-    this.ui.toast(`${STAGES[stageId].winLore} (+1 \uD83D\uDC8E Kristal Skin!)`, 4500);
+    const heliJustUnlocked = stageId === 1 && !heliWasUnlocked;
+    this.ui.toast(
+      heliJustUnlocked
+        ? `${STAGES[stageId].winLore} (+1 \uD83D\uDC8E Kristal & Helikopter Pulau 2 TERBUKA!)`
+        : `${STAGES[stageId].winLore} (+1 \uD83D\uDC8E Kristal Skin!)`,
+      5000
+    );
 
     const finishWithComponent = (slot, brand) => {
       const comp = slot === 'cpu' ? { slot, gen, brand } : { slot, gen };
@@ -1548,6 +1877,7 @@ class Game {
   _triggerPlayerDefeat() {
     this.data.stats.deaths++;
     this.input.releaseAll();
+    if (this.input2) this.input2.releaseAll();
     const byJensen = this.mode === 'dungeon' && this.dungeon && this.dungeon.jensen && this.dungeon.jensen.alive;
     if (byJensen) {
       this.state = 'cutscene';
@@ -1576,6 +1906,8 @@ class Game {
       this.player.reset(this.cyberMap.spawn, this.cyberMap.spawnYaw);
       this.player.invulnT = 1.8;
       this.camRig.snapBehind(this.cyberMap.spawnYaw, 0.22);
+      this._syncPlayer2At(this.cyberMap.spawn, this.cyberMap.spawnYaw);
+      if (this.coop.active && this.player2) this.player2.invulnT = 1.8;
       this.state = 'playing';
       this.ui.toast(`Respawn di ${this.cyberMap.cfg.title}!`);
       return;
@@ -1584,6 +1916,8 @@ class Game {
       this.player.reset(this.binusMap.spawn, this.binusMap.spawnYaw);
       this.player.invulnT = 1.8;
       this.camRig.snapBehind(this.binusMap.spawnYaw, 0.22);
+      this._syncPlayer2At(this.binusMap.spawn, this.binusMap.spawnYaw);
+      if (this.coop.active && this.player2) this.player2.invulnT = 1.8;
       this.state = 'playing';
       this.ui.toast('Respawn di Kampus BINUS University!');
       return;
@@ -1598,6 +1932,8 @@ class Game {
       this.player.reset(sp, Math.PI);
       this.player.invulnT = 1.8;
       this.camRig.snapBehind(Math.PI, 0.22);
+      this._syncPlayer2At(sp, Math.PI);
+      if (this.coop.active && this.player2) this.player2.invulnT = 1.8;
       this.state = 'playing';
       this.ui.toast(`Respawn di awal ruangan! Sisa nyawa: ${this.dungeon.lives}`);
     } else {
@@ -1615,10 +1951,16 @@ class Game {
   _useConsumable(slot) {
     if (slot === 1) {
       if (this.data.consumables.repair <= 0) { this.audio.error(); this.ui.toast('Repair Kit habis!'); return; }
-      if (this.player.hp >= this.player.maxHp) { this.ui.toast('HP sudah penuh.'); return; }
+      const p2Needs = this.coop.active && this.player2 && !this.player2.isDefeated && this.player2.hp < this.player2.maxHp;
+      if (this.player.hp >= this.player.maxHp && !p2Needs) { this.ui.toast('HP sudah penuh.'); return; }
       this.data.consumables.repair--;
       const heal = Math.round(this.player.maxHp * 0.4);
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
+      if (p2Needs) {
+        const heal2 = Math.round(this.player2.maxHp * 0.4);
+        this.player2.hp = Math.min(this.player2.maxHp, this.player2.hp + heal2);
+        this.combat.spawnDamageNumber(this.player2.pos, `+${heal2} HP`, 'heal');
+      }
       this.audio.pickup();
       this.ui.flashHotbar(1);
       this.combat.spawnDamageNumber(this.player.pos, `+${heal} HP`, 'heal');
@@ -1627,6 +1969,7 @@ class Game {
       if (this.data.consumables.energy <= 0) { this.audio.error(); this.ui.toast('Energy Drink habis!'); return; }
       this.data.consumables.energy--;
       this.player.speedBuffT = 8;
+      if (this.coop.active && this.player2) this.player2.speedBuffT = 8;
       this.audio.pickup();
       this.ui.flashHotbar(2);
       this.ui.toast('Energy Drink aktif! Kecepatan +30% selama 8 detik.');
@@ -1669,7 +2012,12 @@ class Game {
 
     if (this.state === 'menu') {
       this.hub.update(dt, this);
-      if (this.ui.isVisible('load-modal') && (this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB'))) {
+      if (this.ui.isVisible('coop-modal')) {
+        this._refreshCoopPadStatus();
+        if (this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB')) {
+          this.ui.el['btn-coop-cancel'].click();
+        }
+      } else if (this.ui.isVisible('load-modal') && (this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB'))) {
         this.ui.el['btn-load-close'].click();
       } else if (this.ui.isVisible('newsave-modal') && this.input.wasPressed('GamepadB')) {
         this.ui.el['btn-newsave-cancel'].click();
@@ -1681,8 +2029,9 @@ class Game {
       const a = now * 0.00014;
       this.camera.position.set(Math.sin(a) * 32, 13.5, Math.cos(a) * 32 + 6);
       this.camera.lookAt(0, 7.5, -26);
-      this.renderer.render(this.scene, this.camera);
+      this._renderFrame();
       this.input.endFrame();
+      if (this.input2) this.input2.endFrame();
       return;
     }
 
@@ -1695,16 +2044,18 @@ class Game {
       if (this.input.wasPressed('Space') || this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB') || this.introT >= 10) {
         this._finishIntro();
       }
-      this.renderer.render(this.scene, this.camera);
+      this._renderFrame();
       this.input.endFrame();
+      if (this.input2) this.input2.endFrame();
       return;
     }
 
     if (this.state === 'paused') {
       if ((this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB')) && !this.ui.isVisible('controls-panel')) this.resumeGame();
       else if (this.input.wasPressed('GamepadB') && this.ui.isVisible('controls-panel')) this.ui.el['btn-controls-close'].click();
-      this.renderer.render(this.scene, this.camera);
+      this._renderFrame();
       this.input.endFrame();
+      if (this.input2) this.input2.endFrame();
       return;
     }
 
@@ -1712,15 +2063,17 @@ class Game {
       if (this.input.wasPressed('KeyI') && this.ui.isVisible('inv-modal')) this.closeModals();
       else if (this.input.wasPressed('KeyK') && this.ui.isVisible('skin-modal')) this.closeModals();
       else if ((this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB')) && (this.ui.isVisible('inv-modal') || this.ui.isVisible('armory-modal') || this.ui.isVisible('gen-modal') || this.ui.isVisible('skin-modal'))) this.closeModals();
-      this.renderer.render(this.scene, this.camera);
+      this._renderFrame();
       this.input.endFrame();
+      if (this.input2) this.input2.endFrame();
       return;
     }
 
     if (this.state === 'cutscene' && this.cutscene) {
       this._updateCutscene(dt);
-      this.renderer.render(this.scene, this.camera);
+      this._renderFrame();
       this.input.endFrame();
+      if (this.input2) this.input2.endFrame();
       return;
     }
 
@@ -1728,8 +2081,9 @@ class Game {
       this._updatePlaying(dt);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this._renderFrame();
     this.input.endFrame();
+    if (this.input2) this.input2.endFrame();
   }
 
   _updateCutscene(dt) {
@@ -1861,8 +2215,8 @@ class Game {
       }
     } else if (freeAim) {
       if (!inp.locked) {
-        // Crosshair bergerak bebas mengikuti kursor mouse 1:1; Klik Kanan + geser memutar kamera
-        const W = Math.max(1, window.innerWidth);
+        // Crosshair bergerak bebas mengikuti kursor mouse 1:1 (di layar kiri saat Co-Op); Klik Kanan + geser memutar kamera
+        const W = Math.max(1, this.coop.active ? window.innerWidth * 0.5 : window.innerWidth);
         const H = Math.max(1, window.innerHeight);
         inp.aimX = Math.max(0.02, Math.min(0.98, inp.mouseX / W));
         inp.aimY = Math.max(0.02, Math.min(0.98, inp.mouseY / H));
@@ -1897,6 +2251,7 @@ class Game {
 
     const f1Driving = this.mode === 'f1' && this.f1Map && this.f1Map.running;
     const liftRiding = this.mode === 'hub' && this.hub.isLiftRiding();
+    const heliRiding = this.mode === 'hub' && this.hub.isHeliRiding();
     const colliders = this.mode === 'dungeon' && this.dungeon
       ? this.dungeon.colliders
       : this.mode === 'cyber' && this.cyberMap
@@ -1913,34 +2268,57 @@ class Game {
         : [];
 
     if (f1Driving) {
-      // Sedang mengemudikan Mobil F1 di F1 Temple Run!
+      // Sedang mengemudikan Mobil F1 di F1 Temple Run (mendukung Solo & Co-Op Split Screen 2P!)
       this.ui.setPrompt(null);
-      this.f1Map.update(dt, inp, this.camera);
+      if (this.coop.active) {
+        this.ui.setP2Prompt(null);
+        if (this.input2) this.input2.poll(dt);
+      }
+      this.f1Map.update(
+        dt,
+        inp,
+        this.camera,
+        this.coop.active ? this.input2 : null,
+        this.coop.active ? this.camera2 : null
+      );
       this.combat.update(dt, [], []);
-    } else if (liftRiding) {
-      // Sedang naik/turun Lift Kaca Panorama Menara Pulau!
+    } else if (liftRiding || heliRiding) {
+      // Sedang naik/turun Lift Kaca Panorama atau terbang dengan Helikopter 3D!
       this.ui.setPrompt(null);
+      if (this.coop.active) this.ui.setP2Prompt(null);
       this.hub.update(dt, this);
+      const prevDist = this.camRig.targetDist;
+      if (heliRiding) this.camRig.targetDist = Math.max(prevDist, 10.5);
       this.camRig.update(dt, this.player, [], false);
+      if (heliRiding) this.camRig.targetDist = prevDist;
+      if (this.coop.active && this.camRig2 && this.player2) {
+        const prevD2 = this.camRig2.targetDist;
+        if (heliRiding) this.camRig2.targetDist = Math.max(prevD2, 10.5);
+        this.camRig2.update(dt, this.player2, [], false);
+        if (heliRiding) this.camRig2.targetDist = prevD2;
+      }
       this.combat.update(dt, [], []);
     } else {
       // Hitung titik bidik 3D di bawah crosshair sebelum menembak/melempar
       this.combat.updateAim(targets, colliders);
 
-      const wantAttack = (inp.mouseDown && !this._adminHovered) || inp.gpAttack;
-      if (wantAttack && (freeAim || inp.gpAttack || this.input.locked || this.mode === 'dungeon' || this.mode === 'cyber' || this.mode === 'binus')) {
-        this.combat.tryAttack(targets);
-      }
-      if (inp.wasPressed('KeyQ')) {
-        this.combat.trySkill(targets);
-      }
-      if (inp.wasPressed('KeyF')) {
-        this.combat.trySkill2(targets);
+      if (!this.player.isDefeated) {
+        const wantAttack = (inp.mouseDown && !this._adminHovered) || inp.gpAttack;
+        if (wantAttack && (freeAim || inp.gpAttack || this.input.locked || this.mode === 'dungeon' || this.mode === 'cyber' || this.mode === 'binus')) {
+          this.combat.tryAttack(targets);
+        }
+        if (inp.wasPressed('KeyQ')) {
+          this.combat.trySkill(targets);
+        }
+        if (inp.wasPressed('KeyF')) {
+          this.combat.trySkill2(targets);
+        }
       }
 
       const stats = computeStats(this.data);
+      const wantAttackVisual = !this.player.isDefeated && ((inp.mouseDown && !this._adminHovered) || inp.gpAttack);
       let aimYaw = null;
-      if (freeAim && !this.camRig.firstPerson && (this.player.aimHold > 0 || wantAttack || inp.gpLT || this.combat.aimTarget || !this.player.moving)) {
+      if (freeAim && !this.camRig.firstPerson && (this.player.aimHold > 0 || wantAttackVisual || inp.gpLT || this.combat.aimTarget || !this.player.moving)) {
         const adx = this.combat.aimPoint.x - this.player.pos.x;
         const adz = this.combat.aimPoint.z - this.player.pos.z;
         if (adx * adx + adz * adz > 0.04) aimYaw = Math.atan2(adx, adz);
@@ -1948,23 +2326,69 @@ class Game {
       const faceCam = this.camRig.firstPerson;
       this.player.update(dt, inp, this.camRig.yaw, colliders, {
         stats,
-        canMove: true,
+        canMove: !this.player.isDefeated,
         faceCamera: faceCam,
         aimYaw,
         speedMul: this.admin.speed ? 2.2 : 1,
         flyMode: this.admin.fly,
         flySpeed: this.admin.flySpeed
       });
-      if (this.admin.fly && Math.random() < 0.45) {
+      if (this.admin.fly && !this.player.isDefeated && Math.random() < 0.45) {
         this.combat.spawnBurst(this.player.pos.clone().add(new THREE.Vector3(0, 0.15, 0)), 0x8fe000, 1, 2.2, 0.45, 4);
       }
       this.camRig.update(dt, this.player, colliders, this.player.sprinting);
 
+      // ---------- UPDATE PLAYER 2 (OFFLINE CO-OP SPLIT SCREEN) ----------
+      if (this.coop.active && this.player2 && this.input2 && this.camRig2) {
+        const inp2 = this.input2;
+        inp2.poll(dt);
+        if (inp2.wasPressed('KeyV')) this.camRig2.toggleView();
+        if (inp2.gpLookX !== 0 || inp2.gpLookY !== 0) {
+          this.camRig2.lookDelta(inp2.gpLookX * 920 * dt, inp2.gpLookY * 680 * dt, sens);
+        }
+        this.camRig2.zoom(inp2, dt);
+
+        if (!this.player2.isDefeated) {
+          if (inp2.gpAttack) this.combat.tryAttackP2(targets);
+          if (inp2.wasPressed('KeyQ')) this.combat.trySkillP2(targets);
+          if (inp2.wasPressed('KeyF')) this.combat.trySkill2P2(targets);
+        }
+
+        const p2Stats = computeStats({ ...this.data, role: this.coop.p2Role });
+        this.player2.update(dt, inp2, this.camRig2.yaw, colliders, {
+          stats: p2Stats,
+          canMove: !this.player2.isDefeated,
+          faceCamera: this.camRig2.firstPerson,
+          speedMul: this.admin.speed ? 2.2 : 1,
+          flyMode: this.admin.fly,
+          flySpeed: this.admin.flySpeed
+        });
+        this.camRig2.update(dt, this.player2, colliders, this.player2.sprinting);
+      }
+
       if (this.mode === 'hub') {
         this.hub.update(dt, this);
-        const inter = this.hub.getInteractable(this.player.pos);
+        const inter = !this.player.isDefeated ? this.hub.getInteractable(this.player.pos) : null;
         this.ui.setPrompt(inter ? inter.label() : null);
         if (inter && inp.wasPressed('KeyE')) inter.action();
+
+        if (this.coop.active && this.player2 && !this.player2.isDefeated) {
+          const inter2 = this.hub.getInteractable(this.player2.pos);
+          if (inter2 && inter2.id && inter2.id.startsWith('role-')) {
+            const rid = inter2.id.slice(5);
+            const r = ROLES[rid];
+            const lbl2 = this.coop.p2Role === rid
+              ? `${r.name} sedang aktif (P2)`
+              : `[E] Pilih role P2: ${r.name} (${r.skill} / ${r.skill2})`;
+            this.ui.setP2Prompt(lbl2, this.input2.activeDevice);
+            if (this.input2.wasPressed('KeyE')) this.selectRoleP2(rid);
+          } else {
+            this.ui.setP2Prompt(inter2 ? inter2.label() : null, this.input2.activeDevice);
+            if (inter2 && this.input2.wasPressed('KeyE')) inter2.action();
+          }
+        } else if (this.coop.active) {
+          this.ui.setP2Prompt(null);
+        }
 
         if (this.dialog.open) {
           const d = this.player.pos.distanceTo(this.hub.npc.group.position);
@@ -1975,8 +2399,9 @@ class Game {
           } else {
             this.projVec.copy(this.hub.npcHeadPos).project(this.camera);
             const vis = this.projVec.z < 1;
+            const viewW = this.coop.active ? window.innerWidth * 0.5 : window.innerWidth;
             this.ui.positionBubble(
-              (this.projVec.x * 0.5 + 0.5) * window.innerWidth,
+              (this.projVec.x * 0.5 + 0.5) * viewW,
               (-this.projVec.y * 0.5 + 0.5) * window.innerHeight,
               vis
             );
@@ -1985,32 +2410,115 @@ class Game {
       } else if (this.dungeon) {
         this.dungeon.update(dt);
         this.enemies.update(dt, colliders);
-        const inter = this.dungeon.getInteractable(this.player.pos);
+        const inter = !this.player.isDefeated ? this.dungeon.getInteractable(this.player.pos) : null;
         this.ui.setPrompt(inter ? inter.label() : null);
         if (inter && inp.wasPressed('KeyE')) inter.action();
+        if (this.coop.active && this.player2 && !this.player2.isDefeated) {
+          const inter2 = this.dungeon.getInteractable(this.player2.pos);
+          this.ui.setP2Prompt(inter2 ? inter2.label() : null, this.input2.activeDevice);
+          if (inter2 && this.input2.wasPressed('KeyE')) inter2.action();
+        } else if (this.coop.active) this.ui.setP2Prompt(null);
       } else if (this.mode === 'cyber' && this.cyberMap) {
         this.cyberMap.update(dt);
         this.enemies.update(dt, colliders);
-        const inter = this.cyberMap.getInteractable(this.player.pos);
+        const inter = !this.player.isDefeated ? this.cyberMap.getInteractable(this.player.pos) : null;
         this.ui.setPrompt(inter ? inter.label() : null);
         if (inter && inp.wasPressed('KeyE')) inter.action();
+        if (this.coop.active && this.player2 && !this.player2.isDefeated) {
+          const inter2 = this.cyberMap.getInteractable(this.player2.pos);
+          this.ui.setP2Prompt(inter2 ? inter2.label() : null, this.input2.activeDevice);
+          if (inter2 && this.input2.wasPressed('KeyE')) inter2.action();
+        } else if (this.coop.active) this.ui.setP2Prompt(null);
       } else if (this.mode === 'f1' && this.f1Map) {
-        this.f1Map.update(dt, inp, this.camera);
-        const inter = this.f1Map.getInteractable(this.player.pos);
+        this.f1Map.update(dt, inp, this.camera, this.coop.active ? this.input2 : null, this.coop.active ? this.camera2 : null);
+        const inter = !this.player.isDefeated ? this.f1Map.getInteractable(this.player.pos) : null;
         this.ui.setPrompt(inter ? inter.label() : null);
         if (inter && inp.wasPressed('KeyE')) inter.action();
+        if (this.coop.active && this.player2 && !this.player2.isDefeated) {
+          const inter2 = this.f1Map.getInteractable(this.player2.pos);
+          if (inter2 && inter2.id && inter2.id.startsWith('f1-team-') && inter2.team) {
+            const t2 = inter2.team;
+            const lbl2 = this.f1Map.selectedTeamIdx2 === inter2.teamIdx
+              ? `${t2.name} sudah terpilih untuk P2!`
+              : `[E] Pilih Mobil F1 P2: ${t2.name} (#${t2.num})`;
+            this.ui.setP2Prompt(lbl2, this.input2.activeDevice);
+            if (this.input2.wasPressed('KeyE')) this.f1Map.selectTeamP2(inter2.teamIdx);
+          } else {
+            this.ui.setP2Prompt(inter2 ? inter2.label() : null, this.input2.activeDevice);
+            if (inter2 && this.input2.wasPressed('KeyE')) inter2.action();
+          }
+        } else if (this.coop.active) this.ui.setP2Prompt(null);
       } else if (this.mode === 'binus' && this.binusMap) {
         this.binusMap.update(dt);
         this.enemies.update(dt, colliders);
-        const inter = this.binusMap.getInteractable(this.player.pos);
+        const inter = !this.player.isDefeated ? this.binusMap.getInteractable(this.player.pos) : null;
         this.ui.setPrompt(inter ? inter.label() : null);
         if (inter && inp.wasPressed('KeyE')) inter.action();
+        if (this.coop.active && this.player2 && !this.player2.isDefeated) {
+          const inter2 = this.binusMap.getInteractable(this.player2.pos);
+          this.ui.setP2Prompt(inter2 ? inter2.label() : null, this.input2.activeDevice);
+          if (inter2 && this.input2.wasPressed('KeyE')) inter2.action();
+        } else if (this.coop.active) this.ui.setP2Prompt(null);
       }
 
       this.combat.update(dt, targets, colliders);
     }
 
-    if (this.player.hp <= 0 && !this.player.isDefeated) {
+    // ---------- CO-OP AUTO-REVIVE & DEFEAT CHECK ----------
+    if (this.coop.active && this.player2) {
+      if (this.player.hp <= 0 && !this.player.isDefeated) {
+        if (!this.player2.isDefeated) {
+          this.player.playDefeat();
+          this.coop.p1RespawnT = 4.0;
+          this.audio.defeat();
+          this.ui.toast('Player 1 tumbang! Bangkit di dekat Player 2 dalam 4 detik...', 3000);
+        } else {
+          this._triggerPlayerDefeat();
+          return;
+        }
+      }
+      if (this.player2.hp <= 0 && !this.player2.isDefeated) {
+        if (!this.player.isDefeated) {
+          this.player2.playDefeat();
+          this.coop.p2RespawnT = 4.0;
+          this.audio.defeat();
+          this.ui.toast('Player 2 tumbang! Bangkit di dekat Player 1 dalam 4 detik...', 3000);
+        } else {
+          this._triggerPlayerDefeat();
+          return;
+        }
+      }
+      if (this.coop.p1RespawnT > 0) {
+        this.coop.p1RespawnT -= dt;
+        if (this.coop.p1RespawnT <= 0 && !this.player2.isDefeated) {
+          this.coop.p1RespawnT = 0;
+          const revPos = this.player2.pos.clone().add(new THREE.Vector3(-1.8, 0, 0));
+          this.player.reset(revPos, this.player2.facing);
+          this.player.hp = Math.max(1, Math.round(this.player.maxHp * 0.7));
+          this.player.invulnT = 2.0;
+          this.audio.pickup();
+          this.combat.spawnBurst(revPos.clone().add(new THREE.Vector3(0, 1, 0)), 0x76b900, 16, 6, 0.7);
+          this.ui.toast('Player 1 bangkit kembali!', 2000);
+        }
+      }
+      if (this.coop.p2RespawnT > 0) {
+        this.coop.p2RespawnT -= dt;
+        if (this.coop.p2RespawnT <= 0 && !this.player.isDefeated) {
+          this.coop.p2RespawnT = 0;
+          const revPos = this.player.pos.clone().add(new THREE.Vector3(1.8, 0, 0));
+          this.player2.reset(revPos, this.player.facing);
+          this.player2.hp = Math.max(1, Math.round(this.player2.maxHp * 0.7));
+          this.player2.invulnT = 2.0;
+          this.audio.pickup();
+          this.combat.spawnBurst(revPos.clone().add(new THREE.Vector3(0, 1, 0)), 0x38bdf8, 16, 6, 0.7);
+          this.ui.toast('Player 2 bangkit kembali!', 2000);
+        }
+      }
+      if (this.player.isDefeated && this.player2.isDefeated) {
+        this._triggerPlayerDefeat();
+        return;
+      }
+    } else if (this.player.hp <= 0 && !this.player.isDefeated) {
       this._triggerPlayerDefeat();
       return;
     }
@@ -2061,8 +2569,8 @@ class Game {
       energy: this.data.consumables.energy,
       buffText: buffs.join(' \u2022 '),
       device: inp.activeDevice,
-      crosshair: freeAim && !this._adminHovered && !f1Driving,
-      crosshairX: inp.aimX,
+      crosshair: freeAim && !this._adminHovered && !f1Driving && !heliRiding,
+      crosshairX: this.coop.active ? inp.aimX * 0.5 : inp.aimX,
       crosshairY: inp.aimY,
       crosshairColor: role.css,
       crosshairLocked: !!this.combat.aimTarget,
@@ -2071,6 +2579,29 @@ class Game {
       livesText,
       ammoText
     });
+
+    if (this.coop.active && this.player2) {
+      const r2 = ROLES[this.coop.p2Role] || ROLES.sword;
+      const s2 = this.combat.p2;
+      const p2Stat = this.coop.p2RespawnT > 0
+        ? `BANGKIT DALAM ${Math.ceil(this.coop.p2RespawnT)}s...`
+        : (this.coop.p1RespawnT > 0 ? `P1 BANGKIT ${Math.ceil(this.coop.p1RespawnT)}s!` : '');
+      this.ui.updateP2HUD({
+        hp: this.player2.hp,
+        maxHp: this.player2.maxHp,
+        stamina: this.player2.stamina,
+        roleName: r2.name,
+        roleColor: r2.css,
+        statusText: p2Stat,
+        skillName: r2.skill,
+        skillFrac: r2.skillCd > 0 ? s2.skillCd / r2.skillCd : 0,
+        skillText: s2.skillCd > 0 ? Math.ceil(s2.skillCd) + 's' : '',
+        skill2Name: r2.skill2,
+        skill2Frac: r2.skill2Cd > 0 ? s2.skill2Cd / r2.skill2Cd : 0,
+        skill2Text: s2.skill2Cd > 0 ? Math.ceil(s2.skill2Cd) + 's' : '',
+        device: this.input2 ? this.input2.activeDevice : 'kbm'
+      });
+    }
   }
 }
 

@@ -298,6 +298,28 @@ export class JensenBoss {
     this.pos.z = Math.max(minZ, Math.min(maxZ, this.pos.z));
   }
 
+  _getActivePlayers() {
+    const list = [this.game.player];
+    if (this.game.coop && this.game.coop.active && this.game.player2) list.push(this.game.player2);
+    return list;
+  }
+
+  _getTargetPlayer() {
+    const p1 = this.game.player;
+    const p2 = (this.game.coop && this.game.coop.active && this.game.player2) ? this.game.player2 : null;
+    if (!p2 || p2.isDefeated) return p1;
+    if (p1.isDefeated) return p2;
+    const d1 = this.pos.distanceToSquared(p1.pos);
+    const d2 = this.pos.distanceToSquared(p2.pos);
+    return d2 < d1 ? p2 : p1;
+  }
+
+  _damageActivePlayer(pl, amount, sourcePos) {
+    if (!pl || pl.isDefeated) return;
+    if (pl === this.game.player2) this.game.combat.damagePlayer2(amount, sourcePos);
+    else this.game.combat.damagePlayer(amount, sourcePos);
+  }
+
   update(dt, dungeon) {
     if (!this.alive) return;
     this.time += dt;
@@ -324,17 +346,24 @@ export class JensenBoss {
       this.mLeather.emissive.setRGB(0, 0, 0);
     }
 
-    // Update zona lantai berbahaya Fase 3
-    const player = this.game.player;
+    // Update zona lantai berbahaya Fase 3 (kena P1 & P2 di Co-Op)
+    const players = this._getActivePlayers();
+    const player = this._getTargetPlayer();
     for (let i = this.hazards.length - 1; i >= 0; i--) {
       const h = this.hazards[i];
       h.life -= dt;
       h.tick -= dt;
       h.mat.opacity = 0.3 + 0.18 * Math.sin(this.time * 10);
-      const d = Math.hypot(player.pos.x - h.pos.x, player.pos.z - h.pos.z);
-      if (d < h.radius && h.tick <= 0) {
-        this.game.combat.damagePlayer(Math.round(this.dmg * 0.55), h.pos);
-        h.tick = 0.65;
+      if (h.tick <= 0) {
+        let hitAny = false;
+        for (const pl of players) {
+          if (pl.isDefeated) continue;
+          if (Math.hypot(pl.pos.x - h.pos.x, pl.pos.z - h.pos.z) < h.radius) {
+            this._damageActivePlayer(pl, Math.round(this.dmg * 0.55), h.pos);
+            hitAny = true;
+          }
+        }
+        if (hitAny) h.tick = 0.65;
       }
       if (h.life <= 0) {
         this.game.scene.remove(h.mesh);
@@ -391,8 +420,11 @@ export class JensenBoss {
         this.game.camRig.shake(0.55);
         this.game.combat.spawnShockwave(this.targetPos, 5.5, 0xff2b2b, 0.35);
         this.game.combat.spawnBurst(this.targetPos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0x76b900, 18, 8, 1.1);
-        const d = Math.hypot(player.pos.x - this.targetPos.x, player.pos.z - this.targetPos.z);
-        if (d <= 5.5) this.game.combat.damagePlayer(Math.round(this.dmg * 1.2), this.targetPos);
+        for (const pl of players) {
+          if (Math.hypot(pl.pos.x - this.targetPos.x, pl.pos.z - this.targetPos.z) <= 5.5) {
+            this._damageActivePlayer(pl, Math.round(this.dmg * 1.2), this.targetPos);
+          }
+        }
         this.state = 'chase';
         this.attackCd = this.phase === 3 ? 1.4 : 2.1;
       }
@@ -443,8 +475,10 @@ export class JensenBoss {
         this.body.position.y = 0;
         this.pos.addScaledVector(this._dashDir, (this.baseSpeed * 3.4) * dt);
         this._clampToArena();
-        if (Math.hypot(player.pos.x - this.pos.x, player.pos.z - this.pos.z) < 2.6) {
-          this.game.combat.damagePlayer(Math.round(this.dmg * 1.1), this.pos);
+        for (const pl of players) {
+          if (Math.hypot(pl.pos.x - this.pos.x, pl.pos.z - this.pos.z) < 2.6) {
+            this._damageActivePlayer(pl, Math.round(this.dmg * 1.1), this.pos);
+          }
         }
       }
       if (this.stateT <= 0) {
@@ -470,9 +504,10 @@ export class JensenBoss {
         const dir = this.targetPos.clone().sub(this.pos).setY(0).normalize();
         this.pos.addScaledVector(dir, Math.min(8, this.pos.distanceTo(this.targetPos)));
         this._clampToArena();
-        const d = Math.hypot(player.pos.x - this.pos.x, player.pos.z - this.pos.z);
-        if (d <= 4.4) {
-          this.game.combat.damagePlayer(Math.round(this.dmg * 1.75), this.pos);
+        for (const pl of players) {
+          if (Math.hypot(pl.pos.x - this.pos.x, pl.pos.z - this.pos.z) <= 4.4) {
+            this._damageActivePlayer(pl, Math.round(this.dmg * 1.75), this.pos);
+          }
         }
         this.state = 'chase';
         this.attackCd = 1.6;
@@ -481,19 +516,22 @@ export class JensenBoss {
   }
 
   _checkLineHit(origin, dir, length, halfWidth, damage) {
-    const p = this.game.player.pos;
-    const rx = p.x - origin.x;
-    const rz = p.z - origin.z;
-    const proj = rx * dir.x + rz * dir.z;
-    if (proj < 0 || proj > length) return;
-    const perp = Math.abs(rx * dir.z - rz * dir.x);
-    if (perp <= halfWidth) {
-      this.game.combat.damagePlayer(damage, origin);
+    for (const pl of this._getActivePlayers()) {
+      if (pl.isDefeated) continue;
+      const p = pl.pos;
+      const rx = p.x - origin.x;
+      const rz = p.z - origin.z;
+      const proj = rx * dir.x + rz * dir.z;
+      if (proj < 0 || proj > length) continue;
+      const perp = Math.abs(rx * dir.z - rz * dir.x);
+      if (perp <= halfWidth) {
+        this._damageActivePlayer(pl, damage, origin);
+      }
     }
   }
 
   _pickAttack(dungeon) {
-    const player = this.game.player;
+    const player = this._getTargetPlayer();
     const r = Math.random();
 
     if (this.phase === 1) {

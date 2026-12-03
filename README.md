@@ -1,4 +1,4 @@
-# STEAL A PC 3D
+# STEAL A PC
 
 A 3D Action-RPG built with **Three.js (ES Modules)**, procedural high-detail textures, and Web Audio API — zero build step, runs directly in any modern browser or via the standalone Windows launcher (`StealAPC3D.exe`).
 

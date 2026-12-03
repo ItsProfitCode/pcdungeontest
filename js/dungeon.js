@@ -599,13 +599,32 @@ export class DungeonWorld {
   update(dt) {
     this.time += dt;
     if (!this.cleared) this.elapsed += dt;
-    const pp = this.game.player.pos;
+    const p1 = this.game.player;
+    const p2 = (this.game.coop && this.game.coop.active && this.game.player2) ? this.game.player2 : null;
+    const pp = p1.pos;
 
-    // Deteksi masuk ruangan baru
+    // Deteksi masuk ruangan baru (cek P1 maupun P2 di Co-Op; bawa rekan agar tidak terkunci di luar)
+    const activePlayers = p2 ? [p1, p2] : [p1];
     for (const r of this.rooms) {
-      if (Math.abs(pp.x) <= r.half && Math.abs(pp.z - r.cz) <= r.half) {
+      let triggeredBy = null;
+      for (const pl of activePlayers) {
+        if (Math.abs(pl.pos.x) <= r.half && Math.abs(pl.pos.z - r.cz) <= r.half) {
+          triggeredBy = pl;
+          break;
+        }
+      }
+      if (triggeredBy) {
         this.currentRoom = r.idx;
-        if (!r.started) this._startRoom(r.idx);
+        if (!r.started) {
+          this._startRoom(r.idx);
+          if (p2) {
+            const other = triggeredBy === p1 ? p2 : p1;
+            if (Math.abs(other.pos.z - r.cz) > r.half) {
+              other.pos.set(Math.max(-r.half + 2.5, Math.min(r.half - 2.5, triggeredBy.pos.x + 1.8)), 0, r.spawn.z);
+              other.vel.set(0, 0, 0);
+            }
+          }
+        }
         break;
       }
     }
@@ -618,23 +637,28 @@ export class DungeonWorld {
       this.game.ui.updateBossBar(dt, this.boss.hp / this.boss.maxHp);
     }
 
-    // Update drop berputar & magnet ke pemain
+    // Update drop berputar & magnet ke pemain terdekat (P1 atau P2 saat Co-Op)
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];
       d.t += dt;
       d.mesh.rotation.y += dt * 2.8;
       d.mesh.position.y = d.baseY + Math.sin(d.t * 4) * 0.14;
-      const dist = Math.hypot(pp.x - d.mesh.position.x, pp.z - d.mesh.position.z);
+      let targetPos = pp;
+      let dist = p1.isDefeated ? Infinity : Math.hypot(pp.x - d.mesh.position.x, pp.z - d.mesh.position.z);
+      if (p2 && !p2.isDefeated) {
+        const d2 = Math.hypot(p2.pos.x - d.mesh.position.x, p2.pos.z - d.mesh.position.z);
+        if (d2 < dist) { dist = d2; targetPos = p2.pos; }
+      }
       if (dist < 4.5) {
-        d.mesh.position.x += (pp.x - d.mesh.position.x) * Math.min(1, dt * 8);
-        d.mesh.position.z += (pp.z - d.mesh.position.z) * Math.min(1, dt * 8);
+        d.mesh.position.x += (targetPos.x - d.mesh.position.x) * Math.min(1, dt * 8);
+        d.mesh.position.z += (targetPos.z - d.mesh.position.z) * Math.min(1, dt * 8);
       }
       if (dist < 1.25) {
         if (d.kind === 'scrap') {
           this.game.data.scrap += d.payload.amount;
           this.runScrap += d.payload.amount;
           this.game.audio.coin();
-          this.game.combat.spawnDamageNumber(pp, `+${d.payload.amount} Scrap`, 'heal');
+          this.game.combat.spawnDamageNumber(targetPos, `+${d.payload.amount} Scrap`, 'heal');
         } else if (d.kind === 'consumable') {
           this.game.data.consumables[d.payload.kind]++;
           this.game.audio.pickup();

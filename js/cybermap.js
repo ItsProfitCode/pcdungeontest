@@ -824,16 +824,21 @@ export class CyberMapWorld {
       this.lavaTex.offset.y = (this.lavaTex.offset.y - dt * 0.18) % 1;
     }
 
-    const player = this.game.player;
+    const players = (this.game.coop && this.game.coop.active && this.game.player2)
+      ? [this.game.player, this.game.player2] : [this.game.player];
     for (const jp of this.jumpPads) {
       if (jp.cd > 0) jp.cd -= dt;
-      const d = Math.hypot(player.pos.x - jp.x, player.pos.z - jp.z);
-      if (d < 1.5 && player.pos.y < 0.8 && jp.cd <= 0) {
-        player.vel.y = 16.0;
-        player.onGround = false;
-        jp.cd = 0.8;
-        this.game.audio.jump();
-        this.game.combat.spawnBurst(player.pos, this.cfg.accent, 10, 5, 0.6);
+      if (jp.cd > 0) continue;
+      for (const pl of players) {
+        const d = Math.hypot(pl.pos.x - jp.x, pl.pos.z - jp.z);
+        if (d < 1.5 && pl.pos.y < 0.8) {
+          pl.vel.y = 16.0;
+          pl.onGround = false;
+          jp.cd = 0.45;
+          this.game.audio.jump();
+          this.game.combat.spawnBurst(pl.pos, this.cfg.accent, 10, 5, 0.6);
+          break;
+        }
       }
     }
 

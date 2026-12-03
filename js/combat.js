@@ -44,6 +44,16 @@ export class CombatSys {
     this.chaosSide = 0;
     this.swordCombo = 0;
     this.swordComboT = 0;
+    this.p2 = {
+      attackCd: 0,
+      skillCd: 0,
+      skill2Cd: 0,
+      shieldWallT: 0,
+      dashT: 0,
+      dashDir: new THREE.Vector3(),
+      swordCombo: 0,
+      swordComboT: 0
+    };
 
     this._initParticlePool();
     this._initProjectilePool();
@@ -153,6 +163,16 @@ export class CombatSys {
       this.game.player.hideRightBlade = false;
       this.game.player.hideLeftBlade = false;
     }
+  }
+
+  resetForRoleP2() {
+    this.p2.attackCd = 0;
+    this.p2.skillCd = 0;
+    this.p2.skill2Cd = 0;
+    this.p2.shieldWallT = 0;
+    this.p2.dashT = 0;
+    this.p2.swordCombo = 0;
+    this.p2.swordComboT = 0;
   }
 
   clearAll() {
@@ -1215,6 +1235,367 @@ export class CombatSys {
     }
   }
 
+  // ===================== COMBAT KHUSUS PLAYER 2 (OFFLINE CO-OP SPLIT SCREEN) =====================
+  _aimDirectionP2(origin, targets) {
+    const g = this.game;
+    const p2 = g.player2;
+    const cam2 = g.camera2;
+    const base = cam2
+      ? new THREE.Vector3(0, 0, -1).applyQuaternion(cam2.quaternion).normalize()
+      : new THREE.Vector3(Math.sin(p2.facing), 0, Math.cos(p2.facing)).normalize();
+    // Auto-assist lembut ke musuh di depan kamera P2 agar nyaman di controller & keyboard!
+    let bestDir = null;
+    let bestScore = 0.84;
+    if (targets && targets.length > 0) {
+      for (const t of targets) {
+        if (!t.alive) continue;
+        const tp = new THREE.Vector3(t.pos.x, t.pos.y + (t.height || 1.7) * 0.54, t.pos.z);
+        const toT = tp.sub(origin);
+        const d = toT.length();
+        if (d < 0.5 || d > 36) continue;
+        toT.divideScalar(d);
+        const dot = base.dot(toT);
+        if (dot > bestScore) { bestScore = dot; bestDir = toT; }
+      }
+    }
+    return bestDir || base;
+  }
+
+  tryAttackP2(targets) {
+    const g = this.game;
+    const p2 = g.player2;
+    const s2 = this.p2;
+    if (!p2 || s2.attackCd > 0 || p2.carrying || p2.isDefeated) return;
+    const role = g.coop.p2Role || 'sword';
+    const stats = computeStats(g.data);
+
+    if (role === 'marksman') {
+      s2.attackCd = 0.28 / stats.atkSpeed;
+      p2.playAttack(1 / stats.atkSpeed);
+      g.audio.attack('marksman');
+      if (g.camRig2) g.camRig2.shake(0.14);
+      const origin = p2.pos.clone().add(new THREE.Vector3(0, 1.45, 0));
+      const dir = this._aimDirectionP2(origin, targets);
+      const { dmg, crit } = this._rollDamage(24, stats);
+      this.spawnProjectile({ pos: origin.clone().addScaledVector(dir, 0.8), dir, speed: 48, damage: dmg, crit, color: 0x2f8cff, scaleX: 0.6, scaleY: 0.6, scaleZ: 2.2, life: 1.5 });
+      return;
+    }
+    if (role === 'hacker') {
+      s2.attackCd = 0.36 / stats.atkSpeed;
+      p2.playAttack(1 / stats.atkSpeed);
+      g.audio.attack('hacker');
+      const origin = p2.pos.clone().add(new THREE.Vector3(0, 1.4, 0));
+      const dir = this._aimDirectionP2(origin, targets);
+      const { dmg, crit } = this._rollDamage(20, stats);
+      this.spawnProjectile({ pos: origin.clone().addScaledVector(dir, 0.8), dir, speed: 24, damage: dmg, crit, homing: true, color: 0x19d3a2, scaleX: 1.1, scaleY: 1.1, scaleZ: 1.1, life: 2.4 });
+      return;
+    }
+    if (role === 'rpg') {
+      s2.attackCd = 0.9 / stats.atkSpeed;
+      p2.playAttack(1 / stats.atkSpeed);
+      g.audio.attack('rpg');
+      if (g.camRig2) g.camRig2.shake(0.28);
+      if (g.input2) g.input2.rumble(120, 0.35, 0.6);
+      const origin = p2.pos.clone().add(new THREE.Vector3(0, 1.5, 0));
+      const dir = this._aimDirectionP2(origin, targets);
+      const muzzle = origin.clone().addScaledVector(dir, 1.15);
+      this.spawnBurst(muzzle, 0xff9d1a, 8, 4, 0.65, 2);
+      const { dmg, crit } = this._rollDamage(48, stats);
+      this.spawnProjectile({ pos: muzzle, dir, speed: 34, damage: dmg, crit, radius: 0.48, explosiveRadius: 4.8, trailSmoke: true, color: 0xff5a12, scaleX: 1.1, scaleY: 1.1, scaleZ: 2.6, life: 3.0 });
+      return;
+    }
+    if (role === 'cyclops') {
+      s2.attackCd = 0.24 / stats.atkSpeed;
+      p2.playAttack(1 / stats.atkSpeed);
+      g.audio.attack('cyclops');
+      if (g.camRig2) g.camRig2.shake(0.14);
+      if (g.input2) g.input2.rumble(65, 0.25, 0.35);
+      const origin = p2.pos.clone().add(new THREE.Vector3(Math.sin(p2.facing) * 0.34, 1.79, Math.cos(p2.facing) * 0.34));
+      const dir = this._aimDirectionP2(origin, targets);
+      this._fireOpticBeam(origin, dir, 44, 0.9, 28, stats, targets, { outerR: 0.16, innerR: 0.07, dur: 0.18, extraCrit: 0.1, knockback: 1.4 });
+      return;
+    }
+    if (role === 'guardian') {
+      s2.attackCd = 0.52 / stats.atkSpeed;
+      p2.playAttack(1 / stats.atkSpeed);
+      g.audio.attack('guardian');
+      g.audio.thunder();
+      if (g.camRig2) g.camRig2.shake(0.24);
+      const fx = Math.sin(p2.facing);
+      const fz = Math.cos(p2.facing);
+      const handOrigin = p2.getHandWorldPos('right', new THREE.Vector3());
+      const center = p2.pos.clone().add(new THREE.Vector3(fx * 2.0, 0, fz * 2.0));
+      this.spawnShockwave(center, 3.4, 0x38c9ff, 0.28);
+      let primary = null;
+      let bestScore = Infinity;
+      for (const t of targets) {
+        if (!t.alive) continue;
+        const dx = t.pos.x - p2.pos.x;
+        const dz = t.pos.z - p2.pos.z;
+        const dist = Math.hypot(dx, dz);
+        if (Math.hypot(t.pos.x - center.x, t.pos.z - center.z) <= 3.5 + (t.radius || 0.6)) {
+          const { dmg, crit } = this._rollDamage(36, stats);
+          this.damageTarget(t, dmg, crit, crit ? 'crit' : 'normal', new THREE.Vector3(dx, 0, dz).normalize(), 1.4);
+        }
+        if (dist <= 19) {
+          const score = dist - ((dx * fx + dz * fz) / (dist || 1)) * 6;
+          if (score < bestScore) { bestScore = score; primary = t; }
+        }
+      }
+      if (primary) {
+        const tp = primary.pos.clone().add(new THREE.Vector3(0, (primary.height || 1.7) * 0.55, 0));
+        this.spawnJaggedLightning(handOrigin, tp, 0x38e8ff, 0.14, 0.24);
+        this.spawnBurst(tp, 0x9cf7ff, 12, 6, 0.7, 6);
+        const { dmg, crit } = this._rollDamage(34, stats, 0.1);
+        this.damageTarget(primary, dmg, crit, crit ? 'crit' : 'normal', new THREE.Vector3(primary.pos.x - p2.pos.x, 0, primary.pos.z - p2.pos.z).normalize(), 1.1);
+      } else {
+        const dir = this._aimDirectionP2(handOrigin, targets);
+        const end = handOrigin.clone().addScaledVector(dir, 14.5);
+        end.y = Math.max(0.25, end.y);
+        this.spawnJaggedLightning(handOrigin, end, 0x38e8ff, 0.14, 0.24);
+      }
+      return;
+    }
+    if (role === 'sword') {
+      s2.attackCd = 0.32 / stats.atkSpeed;
+      p2.playAttack(1 / stats.atkSpeed);
+      g.audio.attack('sword');
+      const step = s2.swordComboT > 0 ? (s2.swordCombo + 1) % 3 : 0;
+      s2.swordCombo = step;
+      s2.swordComboT = 1.15;
+      const fin = step === 2;
+      if (g.camRig2) g.camRig2.shake(fin ? 0.32 : 0.18);
+      const origin = p2.pos.clone().add(new THREE.Vector3(0, 1.32, 0));
+      const aim = this._aimDirectionP2(origin, targets);
+      const flat = aim.clone().setY(0);
+      if (flat.lengthSq() > 0.001) flat.normalize(); else flat.set(Math.sin(p2.facing), 0, Math.cos(p2.facing));
+      this.spawnSlashArc(origin, flat, fin ? 0.5 : (step === 0 ? 0.36 : -0.36), fin ? 3.6 : 2.8, fin ? 0xff3b00 : 0xff6a1a, 0.22);
+      if (fin) {
+        this.spawnSlashArc(origin, flat, -0.5, 3.6, 0xffd23f, 0.22);
+        this.spawnShockwave(p2.pos.clone().addScaledVector(flat, 3.2), 4.0, 0xff5a18, 0.3);
+      }
+      // Proyektil tebasan api jarak menengah + impact jarak dekat
+      for (const t of targets) {
+        if (!t.alive) continue;
+        const dx = t.pos.x - p2.pos.x;
+        const dz = t.pos.z - p2.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > (fin ? 5.2 : 4.2) + (t.radius || 0.6)) continue;
+        if ((dx * flat.x + dz * flat.z) / (d || 1) < 0.15) continue;
+        const { dmg, crit } = this._rollDamage(fin ? 48 : 30, stats, fin ? 0.25 : 0.08);
+        this.damageTarget(t, dmg, crit || fin, fin ? 'crit' : (crit ? 'crit' : 'normal'), flat, fin ? 1.8 : 1.1);
+        this.spawnBurst(t.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0xff5a18, 10, 6, 0.7, 6);
+      }
+      const { dmg, crit } = this._rollDamage(fin ? 38 : 26, stats);
+      this.spawnProjectile({ pos: origin.clone().addScaledVector(aim, 1.0), dir: aim, speed: 30, damage: dmg, crit, pierce: true, color: 0xff5a18, scaleX: 1.5, scaleY: 0.35, scaleZ: 1.4, life: 0.42 });
+      return;
+    }
+    // Assassin
+    s2.attackCd = 0.24 / stats.atkSpeed;
+    p2.playAttack(1 / stats.atkSpeed);
+    g.audio.attack('assassin');
+    const fx = Math.sin(p2.facing);
+    const fz = Math.cos(p2.facing);
+    const fwd = new THREE.Vector3(fx, 0, fz);
+    this.spawnBurst(p2.pos.clone().add(new THREE.Vector3(fx * 1.4, 1.1, fz * 1.4)), 0xe8384f, 5, 3, 0.55, 2);
+    for (const t of targets) {
+      if (!t.alive) continue;
+      const toT = this._tmpA.copy(t.pos).sub(p2.pos);
+      const dist = Math.hypot(toT.x, toT.z);
+      if (dist > 3.2 + (t.radius || 0.6)) continue;
+      toT.y = 0;
+      if (dist > 0.01) toT.divideScalar(dist);
+      if (fwd.dot(toT) < 0.2) continue;
+      const { dmg, crit } = this._rollDamage(28, stats, 0.15);
+      this.damageTarget(t, dmg, crit, crit ? 'crit' : 'normal', fwd);
+    }
+  }
+
+  trySkillP2(targets) {
+    const g = this.game;
+    const p2 = g.player2;
+    const s2 = this.p2;
+    if (!p2 || s2.skillCd > 0 || p2.isDefeated) return;
+    const roleId = g.coop.p2Role || 'sword';
+    const role = ROLES[roleId] || ROLES.sword;
+    const stats = computeStats(g.data);
+    s2.skillCd = role.skillCd;
+    g.audio.skill(roleId);
+
+    if (roleId === 'assassin') {
+      const yaw = g.camRig2 ? g.camRig2.yaw : p2.facing;
+      s2.dashDir.set(Math.sin(yaw), 0, Math.cos(yaw)).normalize();
+      s2.dashT = 0.25;
+      p2.invulnT = Math.max(p2.invulnT, 0.35);
+      this.spawnBurst(p2.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0xe8384f, 14, 5, 0.7, 4);
+    } else if (roleId === 'marksman') {
+      p2.playAttack(0.9);
+      const origin = p2.pos.clone().add(new THREE.Vector3(0, 1.45, 0));
+      const dir = this._aimDirectionP2(origin, targets);
+      this.spawnBeam(origin, origin.clone().addScaledVector(dir, 45), 0x76b900, 0.16, 0.3);
+      const { dmg, crit } = this._rollDamage(72, stats, 0.15);
+      this.spawnProjectile({ pos: origin.clone().addScaledVector(dir, 0.7), dir, speed: 70, damage: dmg, crit, pierce: true, radius: 0.75, color: 0x8fe000, scaleX: 1.4, scaleY: 1.4, scaleZ: 3.4, life: 0.9 });
+    } else if (roleId === 'guardian') {
+      s2.shieldWallT = 3.5;
+      g.audio.thunder();
+      this.spawnShockwave(p2.pos, 4.5, 0x38e8ff, 0.4);
+      const ho = p2.getHandWorldPos('right', new THREE.Vector3());
+      const near = targets.filter((t) => t.alive && t.pos.distanceTo(p2.pos) <= 18).slice(0, 4);
+      for (const t of near) {
+        const tp = t.pos.clone().add(new THREE.Vector3(0, (t.height || 1.7) * 0.55, 0));
+        this.spawnJaggedLightning(ho, tp, 0x6ef2ff, 0.15, 0.3);
+        const { dmg, crit } = this._rollDamage(46, stats, 0.15);
+        this.damageTarget(t, dmg, crit, 'crit', null, 1.2);
+      }
+    } else if (roleId === 'hacker') {
+      const dir = new THREE.Vector3(Math.sin(p2.facing), 0, Math.cos(p2.facing));
+      const center = p2.pos.clone().addScaledVector(dir, 6.0);
+      center.y = p2.groundY;
+      const geo = new THREE.CircleGeometry(5.0, 36); geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({ color: 0x19d3a2, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(center.x, center.y + 0.06, center.z);
+      this.group.add(mesh);
+      this.zones.push({ pos: center, radius: 5.0, life: 4.0, tick: 0, dps: Math.round(18 * stats.dmgMul), mesh, mat });
+    } else if (roleId === 'sword') {
+      p2.playAttack(1.1);
+      this.spawnShockwave(p2.pos, 5.4, 0xff4518, 0.45);
+      this.spawnBurst(p2.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0xff4518, 22, 9, 0.95, 6);
+      const { dmg, crit } = this._rollDamage(64, stats, 0.15);
+      for (const t of targets) {
+        if (!t.alive) continue;
+        if (Math.hypot(t.pos.x - p2.pos.x, t.pos.z - p2.pos.z) <= 5.6 + (t.radius || 0.6)) {
+          this.damageTarget(t, dmg, crit, 'crit', new THREE.Vector3(t.pos.x - p2.pos.x, 0, t.pos.z - p2.pos.z).normalize(), 1.8);
+        }
+      }
+    } else if (roleId === 'rpg') {
+      p2.playAttack(1.1);
+      const origin = p2.pos.clone().add(new THREE.Vector3(0, 1.55, 0));
+      const baseDir = this._aimDirectionP2(origin, targets);
+      const rightV = new THREE.Vector3(-baseDir.z, 0, baseDir.x).normalize();
+      const { dmg, crit } = this._rollDamage(44, stats, 0.1);
+      for (const sp of [-0.14, 0, 0.14]) {
+        const d = baseDir.clone().addScaledVector(rightV, sp).normalize();
+        this.spawnProjectile({ pos: origin.clone().addScaledVector(d, 1.1), dir: d, speed: 32, damage: dmg, crit, radius: 0.45, explosiveRadius: 4.5, trailSmoke: true, color: 0xff9d1a, scaleX: 1, scaleY: 1, scaleZ: 2.4, life: 3.0 });
+      }
+    } else if (roleId === 'cyclops') {
+      p2.playAttack(1.0);
+      const origin = p2.pos.clone().add(new THREE.Vector3(Math.sin(p2.facing) * 0.34, 1.79, Math.cos(p2.facing) * 0.34));
+      const baseDir = this._aimDirectionP2(origin, targets);
+      const sharedHits = new Set();
+      this.spawnShockwave(p2.pos, 4.4, 0xff1e2e, 0.36);
+      for (const ang of [-0.55, -0.275, 0, 0.275, 0.55]) {
+        const d = baseDir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang).normalize();
+        this._fireOpticBeam(origin, d, 24, 1.35, 62, stats, targets, { outerR: 0.24, innerR: 0.1, dur: 0.32, extraCrit: 0.2, knockback: 2.4, sharedHits });
+      }
+    }
+  }
+
+  trySkill2P2(targets) {
+    const g = this.game;
+    const p2 = g.player2;
+    const s2 = this.p2;
+    if (!p2 || s2.skill2Cd > 0 || p2.isDefeated) return;
+    const roleId = g.coop.p2Role || 'sword';
+    const role = ROLES[roleId] || ROLES.sword;
+    const stats = computeStats(g.data);
+    s2.skill2Cd = role.skill2Cd || 9;
+    g.audio.skill(roleId);
+
+    if (roleId === 'assassin') {
+      p2.playAttack(0.8);
+      const origin = p2.pos.clone().add(new THREE.Vector3(0, 1.35, 0));
+      const fwd = this._aimDirectionP2(origin, targets);
+      const rightV = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
+      const { dmg, crit } = this._rollDamage(36, stats, 0.35);
+      for (const sp of [-0.26, -0.13, 0, 0.13, 0.26]) {
+        const dir = fwd.clone().addScaledVector(rightV, sp).normalize();
+        this.spawnProjectile({ pos: origin.clone().addScaledVector(dir, 0.8), dir, speed: 44, damage: dmg, crit, pierce: true, color: 0xe8384f, scaleX: 0.5, scaleY: 0.35, scaleZ: 2.0, life: 1.1 });
+      }
+    } else if (roleId === 'marksman') {
+      p2.playAttack(0.9);
+      const origin = p2.pos.clone().add(new THREE.Vector3(0, 1.65, 0));
+      const fwd = this._aimDirectionP2(origin, targets);
+      const rightV = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
+      const { dmg, crit } = this._rollDamage(34, stats, 0.1);
+      for (const sp of [-0.3, -0.1, 0.1, 0.3]) {
+        const dir = fwd.clone().addScaledVector(rightV, sp).add(new THREE.Vector3(0, 0.18, 0)).normalize();
+        this.spawnProjectile({ pos: origin.clone().addScaledVector(rightV, sp * 2), dir, speed: 28, damage: dmg, crit, homing: true, explosiveRadius: 3.0, trailSmoke: true, color: 0x2f8cff, scaleX: 0.75, scaleY: 0.75, scaleZ: 1.8, life: 2.6 });
+      }
+    } else if (roleId === 'guardian') {
+      p2.playAttack(1.1);
+      g.audio.thunder();
+      let center = p2.pos.clone().add(new THREE.Vector3(Math.sin(p2.facing) * 4.5, 0, Math.cos(p2.facing) * 4.5));
+      let bestD = 17;
+      for (const t of targets) { if (t.alive && t.pos.distanceTo(p2.pos) < bestD) { bestD = t.pos.distanceTo(p2.pos); center = t.pos.clone(); } }
+      this.spawnJaggedLightning(center.clone().add(new THREE.Vector3(0, 26, 0)), center, 0x70f4ff, 0.42, 0.45);
+      this.spawnShockwave(center, 6.2, 0x38c9ff, 0.5);
+      const { dmg, crit } = this._rollDamage(74, stats, 0.2);
+      for (const t of targets) {
+        if (!t.alive) continue;
+        if (Math.hypot(t.pos.x - center.x, t.pos.z - center.z) <= 6.2 + (t.radius || 0.6)) {
+          t.slowT = Math.max(t.slowT || 0, 2.5);
+          this.damageTarget(t, dmg, crit, 'crit', null, 1.8);
+        }
+      }
+    } else if (roleId === 'hacker') {
+      this.spawnShockwave(p2.pos, 7.2, 0x19d3a2, 0.5);
+      const heal = Math.round(p2.maxHp * 0.25);
+      p2.hp = Math.min(p2.maxHp, p2.hp + heal);
+      const { dmg, crit } = this._rollDamage(48, stats, 0.15);
+      for (const t of targets) {
+        if (t.alive && Math.hypot(t.pos.x - p2.pos.x, t.pos.z - p2.pos.z) <= 7.2 + (t.radius || 0.6)) {
+          t.slowT = Math.max(t.slowT || 0, 3.5);
+          this.damageTarget(t, dmg, crit, 'virus', null, 0.8);
+        }
+      }
+    } else if (roleId === 'sword') {
+      p2.playAttack(1.1);
+      p2.speedBuffT = Math.max(p2.speedBuffT, 5);
+      const center = p2.pos.clone().add(new THREE.Vector3(Math.sin(p2.facing) * 4.5, 0, Math.cos(p2.facing) * 4.5));
+      const { dmg } = this._rollDamage(78, stats, 0.2);
+      this.spawnDetailedExplosion(center, 6.5, dmg, targets, false);
+    } else if (roleId === 'rpg') {
+      p2.playAttack(1.3);
+      const origin = p2.pos.clone().add(new THREE.Vector3(0, 1.55, 0));
+      const dir = this._aimDirectionP2(origin, targets);
+      const { dmg, crit } = this._rollDamage(115, stats, 0.25);
+      this.spawnProjectile({ pos: origin.clone().addScaledVector(dir, 1.2), dir, speed: 25, damage: dmg, crit, radius: 0.72, explosiveRadius: 8.5, trailSmoke: true, isNuke: true, color: 0xffe040, scaleX: 1.8, scaleY: 1.8, scaleZ: 3.4, life: 3.6 });
+    } else if (roleId === 'cyclops') {
+      p2.playAttack(1.4);
+      if (g.camRig2) g.camRig2.shake(0.65);
+      const origin = p2.pos.clone().add(new THREE.Vector3(Math.sin(p2.facing) * 0.38, 1.79, Math.cos(p2.facing) * 0.38));
+      const dir = this._aimDirectionP2(origin, targets);
+      this.spawnShockwave(p2.pos, 5.5, 0xff0022, 0.42);
+      this._fireOpticBeam(origin, dir, 48, 2.6, 110, stats, targets, { outerR: 0.85, innerR: 0.42, dur: 0.48, extraCrit: 0.5, forceCrit: true, knockback: 3.2, mega: true });
+    }
+  }
+
+  damagePlayer2(amount, sourcePos = null) {
+    const p2 = this.game.player2;
+    if (!p2 || p2.invulnT > 0 || p2.isDefeated) return 0;
+    if (this.game.admin && this.game.admin.god) return 0;
+    let dmg = amount;
+    if (this.p2.shieldWallT > 0) dmg = Math.max(1, Math.round(dmg * 0.3));
+    p2.hp = Math.max(0, p2.hp - dmg);
+    p2.flinch();
+    p2.invulnT = 0.25;
+    this.game.audio.hurt();
+    if (this.game.camRig2) this.game.camRig2.shake(0.32);
+    if (this.game.input2) this.game.input2.rumble(150, 0.5, 0.7);
+    this.spawnDamageNumber(p2.pos, `-${dmg}`, 'player-hit');
+    if (sourcePos) {
+      const k = this._tmpA.copy(p2.pos).sub(sourcePos);
+      k.y = 0;
+      if (k.lengthSq() > 0.001) {
+        k.normalize().multiplyScalar(5.5);
+        p2.vel.x += k.x;
+        p2.vel.z += k.z;
+      }
+    }
+    return dmg;
+  }
+
   damageTarget(target, dmg, crit, type = 'normal', knockDir = null, knockForce = 1.0) {
     const actual = target.takeDamage(dmg, knockDir, knockForce, this.game.player.pos);
     if (actual <= 0) return;
@@ -1263,6 +1644,19 @@ export class CombatSys {
     }
     if (this.shieldWallT > 0) this.shieldWallT = Math.max(0, this.shieldWallT - dt);
     if (this.swordComboT > 0) this.swordComboT = Math.max(0, this.swordComboT - dt);
+    // Update timer combat Player 2 (Co-Op)
+    const s2 = this.p2;
+    if (s2.attackCd > 0) s2.attackCd = Math.max(0, s2.attackCd - dt);
+    if (s2.skillCd > 0) s2.skillCd = Math.max(0, s2.skillCd - dt);
+    if (s2.skill2Cd > 0) s2.skill2Cd = Math.max(0, s2.skill2Cd - dt);
+    if (this.game.admin && this.game.admin.noCd) { s2.skillCd = 0; s2.skill2Cd = 0; }
+    if (s2.shieldWallT > 0) s2.shieldWallT = Math.max(0, s2.shieldWallT - dt);
+    if (s2.swordComboT > 0) s2.swordComboT = Math.max(0, s2.swordComboT - dt);
+    if (s2.dashT > 0 && this.game.player2) {
+      s2.dashT -= dt;
+      this.game.player2.vel.x = s2.dashDir.x * 32;
+      this.game.player2.vel.z = s2.dashDir.z * 32;
+    }
     if (this.crosshairBloom > 0) this.crosshairBloom = Math.max(0, this.crosshairBloom - dt * 5.5);
     if (this.reloadT > 0) {
       this.reloadT -= dt;
@@ -1392,15 +1786,26 @@ export class CombatSys {
           }
         }
       } else {
-        // Proyektil musuh kena pemain
+        // Proyektil musuh kena pemain (P1 atau P2 saat Co-Op!)
         const dx = pr.pos.x - player.pos.x;
         const dz = pr.pos.z - player.pos.z;
         const dy = pr.pos.y - (player.pos.y + 1.05);
-        if (dx * dx + dz * dz < (0.55 + pr.radius) ** 2 && Math.abs(dy) < 1.1) {
+        if (!player.isDefeated && dx * dx + dz * dz < (0.55 + pr.radius) ** 2 && Math.abs(dy) < 1.1) {
           this.damagePlayer(pr.damage, pr.pos);
           this.spawnBurst(pr.pos, pr.mat.color.getHex(), 6, 4, 0.55);
           pr.active = false;
           pr.mesh.visible = false;
+        } else if (this.game.coop && this.game.coop.active && this.game.player2 && !this.game.player2.isDefeated) {
+          const p2 = this.game.player2;
+          const dx2 = pr.pos.x - p2.pos.x;
+          const dz2 = pr.pos.z - p2.pos.z;
+          const dy2 = pr.pos.y - (p2.pos.y + 1.05);
+          if (dx2 * dx2 + dz2 * dz2 < (0.55 + pr.radius) ** 2 && Math.abs(dy2) < 1.1) {
+            this.damagePlayer2(pr.damage, pr.pos);
+            this.spawnBurst(pr.pos, pr.mat.color.getHex(), 6, 4, 0.55);
+            pr.active = false;
+            pr.mesh.visible = false;
+          }
         }
       }
     }
@@ -1474,12 +1879,19 @@ export class CombatSys {
         this.dmgNums.splice(i, 1);
         continue;
       }
-      this._tmpProj.copy(d.pos).project(this.game.camera);
-      if (this._tmpProj.z > 1) {
+      const isCoop = !!(this.game.coop && this.game.coop.active && this.game.camera2);
+      let useP2Cam = false;
+      if (isCoop && this.game.player2) {
+        useP2Cam = d.pos.distanceToSquared(this.game.player2.pos) < d.pos.distanceToSquared(this.game.player.pos);
+      }
+      this._tmpProj.copy(d.pos).project(useP2Cam ? this.game.camera2 : this.game.camera);
+      if (this._tmpProj.z > 1 || Math.abs(this._tmpProj.x) > 1.05) {
         d.el.style.display = 'none';
       } else {
         d.el.style.display = 'block';
-        const sx = (this._tmpProj.x * 0.5 + 0.5) * W;
+        const sx = isCoop
+          ? (useP2Cam ? W * 0.5 + (this._tmpProj.x * 0.5 + 0.5) * (W * 0.5) : (this._tmpProj.x * 0.5 + 0.5) * (W * 0.5))
+          : (this._tmpProj.x * 0.5 + 0.5) * W;
         const sy = (-this._tmpProj.y * 0.5 + 0.5) * H;
         d.el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
         d.el.style.opacity = String(Math.max(0, 1 - Math.pow(d.life / d.maxLife, 2)));

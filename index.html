@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>STEAL A PC</title>
   <link rel="icon" type="image/x-icon" href="app/icon.ico">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261203">
   <script>
     // Cek WebGL sebelum modul dimuat agar pesan error selalu tampil.
     (function () {
@@ -38,7 +39,23 @@
   {
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+      "./js/audio.js": "./js/audio.js?v=20261203",
+      "./js/binusmap.js": "./js/binusmap.js?v=20261203",
+      "./js/boss.js": "./js/boss.js?v=20261203",
+      "./js/combat.js": "./js/combat.js?v=20261203",
+      "./js/cybermap.js": "./js/cybermap.js?v=20261203",
+      "./js/dungeon.js": "./js/dungeon.js?v=20261203",
+      "./js/enemies.js": "./js/enemies.js?v=20261203",
+      "./js/f1map.js": "./js/f1map.js?v=20261203",
+      "./js/items.js": "./js/items.js?v=20261203",
+      "./js/main.js": "./js/main.js?v=20261203",
+      "./js/pcbuild.js": "./js/pcbuild.js?v=20261203",
+      "./js/player.js": "./js/player.js?v=20261203",
+      "./js/save.js": "./js/save.js?v=20261203",
+      "./js/secretroom.js": "./js/secretroom.js?v=20261203",
+      "./js/ui.js": "./js/ui.js?v=20261203",
+      "./js/world.js": "./js/world.js?v=20261203"
     }
   }
   </script>
@@ -520,6 +537,6 @@
 
   <div id="fade"></div>
 
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=20261203"></script>
 </body>
 </html>

@@ -17,6 +17,7 @@ import { DungeonWorld } from './dungeon.js';
 import { CyberMapWorld, SPECIAL_MAPS } from './cybermap.js';
 import { F1MuseumWorld } from './f1map.js';
 import { BinusMapWorld } from './binusmap.js';
+import { SecretRoomWorld } from './secretroom.js';
 
 const INTRO_LINES = [
   { title: true, html: 'STEAL A <span>PC</span>' },
@@ -47,14 +48,29 @@ class Game {
     this.saveTimer = 0;
     this.dialog = { open: false, lines: [], idx: 0 };
     this.projVec = new THREE.Vector3();
+    this._tmpVec = new THREE.Vector3();
     this.lastTime = 0;
     this.rafId = 0;
+    this._boundLoop = this._loop.bind(this);
+    this._lastW = Math.max(1, window.innerWidth);
+    this._lastH = Math.max(1, window.innerHeight);
+    this._lastRenderSplit = null;
+    this._lastState = '';
+    this._needsRender = true;
+    // Buffer objek & cache string HUD (ZERO per-frame object/spread/formatNum allocations!)
+    this._buffsBuf = [];
+    this._hudState = {};
+    this._p2HudState = {};
+    this._p2DataProxy = {};
+    this._fmtCache = { cudaK: -1, cudaS: '0', scrapK: -1, scrapS: '0', crysK: -1, crysS: '0', rateK: -1, rateS: '' };
 
     this.hub = null;
     this.dungeon = null;
     this.cyberMap = null;
     this.f1Map = null;
     this.binusMap = null;
+    this.secretRoom = null;
+    this.himbidiUnlocked = false;
     this.player = null;
     this.camRig = null;
     this.player2 = null;
@@ -109,6 +125,9 @@ class Game {
       this.canvas.style.height = '';
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      // Render shadow map 1x per frame (bukan 2x saat Co-Op Split Screen!)
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.needsUpdate = true;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.12;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -119,7 +138,7 @@ class Game {
 
     window.__STEALAPC_BOOTED__ = true;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 460);
+    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 680);
 
     this.ui.setLoading(0.4, this.ui.randomTip());
     this.hub = new HubWorld(this);
@@ -143,7 +162,7 @@ class Game {
     this.camRig = new CameraRig(this.camera);
 
     // Player 2 & Kamera kedua untuk mode Offline Co-Op Split Screen (2P)
-    this.camera2 = new THREE.PerspectiveCamera(70, (window.innerWidth * 0.5) / Math.max(1, window.innerHeight), 0.1, 460);
+    this.camera2 = new THREE.PerspectiveCamera(70, (window.innerWidth * 0.5) / Math.max(1, window.innerHeight), 0.1, 680);
     this.player2 = new Player(this.scene);
     this.player2.onJump = () => this.audio.jump();
     this.player2.onDoubleJump = () => {
@@ -195,7 +214,8 @@ class Game {
     }, 350);
 
     this.lastTime = performance.now();
-    this._loop(this.lastTime);
+    if (this.rafId) cancelAnimationFrame(this.rafId);
+    this.rafId = requestAnimationFrame(this._boundLoop);
   }
 
   _syncPlayerWithSave() {
@@ -234,39 +254,54 @@ class Game {
     this.renderer.setSize(w, h, false);
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, w, h);
+    this._lastRenderSplit = null;
+    this._needsRender = true;
   }
 
   _renderFrame() {
-    const w = Math.max(1, window.innerWidth);
-    const h = Math.max(1, window.innerHeight);
+    const w = this._lastW;
+    const h = this._lastH;
     const split = !!(this.coop && this.coop.active && this.camera2 && this.state !== 'menu' && this.state !== 'intro');
+    // Update shadow map maksimal 1x per frame untuk P1 & P2 (hemat 50% shadow pass di Co-Op 2P!)
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     if (split) {
       const half = Math.floor(w * 0.5);
       const rightW = w - half;
+      const splitChanged = this._lastRenderSplit !== true;
+      if (splitChanged) {
+        this._lastRenderSplit = true;
+        this.camera.aspect = half / h;
+        this.camera.updateProjectionMatrix();
+        this.camera2.aspect = rightW / h;
+        this.camera2.updateProjectionMatrix();
+      }
       this.renderer.setScissorTest(true);
 
-      // Layar Kiri = Player 1
-      this.camera.aspect = half / h;
-      this.camera.updateProjectionMatrix();
+      // Layar Kiri = Player 1 (mengupdate shadow map frame ini)
       this.renderer.setViewport(0, 0, half, h);
       this.renderer.setScissor(0, 0, half, h);
       this.renderer.render(this.scene, this.camera);
 
-      // Layar Kanan = Player 2
-      this.camera2.aspect = rightW / h;
-      this.camera2.updateProjectionMatrix();
+      // Layar Kanan = Player 2 (memakai ulang shadow map yang sudah dirender P1!)
+      this.renderer.shadowMap.needsUpdate = false;
       this.renderer.setViewport(half, 0, rightW, h);
       this.renderer.setScissor(half, 0, rightW, h);
       this.renderer.render(this.scene, this.camera2);
 
       this.renderer.setScissorTest(false);
     } else {
-      this.renderer.setScissorTest(false);
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
-      this.renderer.setViewport(0, 0, w, h);
+      if (this._lastRenderSplit !== false) {
+        this._lastRenderSplit = false;
+        this.renderer.setScissorTest(false);
+        this.camera.aspect = w / h;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setViewport(0, 0, w, h);
+      }
       this.renderer.render(this.scene, this.camera);
     }
+    this._needsRender = false;
   }
 
   _syncPlayer2At(basePos, yaw) {
@@ -449,7 +484,10 @@ class Game {
             this._secretBuf.endsWith('h') ||
             this._secretBuf.endsWith('hi') ||
             this._secretBuf.endsWith('him') ||
-            this._secretBuf.endsWith('himt')
+            this._secretBuf.endsWith('himt') ||
+            this._secretBuf.endsWith('himb') ||
+            this._secretBuf.endsWith('himbi') ||
+            this._secretBuf.endsWith('himbid')
           ) {
             this._suppressCodeKeys = now + 1500;
           }
@@ -457,6 +495,10 @@ class Game {
             this._secretBuf = '';
             this._suppressCodeKeys = now + 260;
             this._triggerHimtiSecret();
+          } else if (this._secretBuf.endsWith('himbidi')) {
+            this._secretBuf = '';
+            this._suppressCodeKeys = now + 260;
+            this._triggerHimbidiSecret();
           }
         }
       }
@@ -757,6 +799,8 @@ class Game {
         this._teardownF1Museum();
       } else if (this.mode === 'binus') {
         this._teardownBinusMap();
+      } else if (this.mode === 'secret') {
+        this._teardownSecretRoom();
       }
       if (this.hub && this.hub.isHeliRiding()) {
         this.hub.resetHeli();
@@ -1012,6 +1056,7 @@ class Game {
         if (!sk) return;
         this.data.activeSkin = skinId;
         this.player.setSkin(skinId);
+        this._needsRender = true;
         this.audio.roleSelect();
         SaveSystem.save(this.data);
         this.combat.spawnBurst(this.player.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), parseInt(sk.accent.slice(1), 16), 16, 6.5, 0.7);
@@ -1032,6 +1077,7 @@ class Game {
         if (!this.data.unlockedSkins.includes(skinId)) this.data.unlockedSkins.push(skinId);
         this.data.activeSkin = skinId;
         this.player.setSkin(skinId);
+        this._needsRender = true;
         this.audio.powerOn();
         SaveSystem.save(this.data);
         this.combat.spawnBurst(this.player.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), parseInt(sk.accent.slice(1), 16), 24, 8, 0.9);
@@ -1251,6 +1297,40 @@ class Game {
     } else {
       this.audio.click();
       this.toggleAdminPanel();
+    }
+  }
+
+  _triggerHimbidiSecret() {
+    this.audio.init();
+    const first = !this.himbidiUnlocked;
+    this.himbidiUnlocked = true;
+    if (this.hub) this.hub.openHimbidiHatch();
+
+    if (first) {
+      this.audio.door();
+      this.audio.powerOn();
+      if (this.camRig) this.camRig.shake(0.55);
+      if (this.combat && this.mode === 'hub') {
+        this.combat.spawnShockwave(new THREE.Vector3(0, 0.3, 8.2), 7.5, 0xf5c23b, 0.55);
+        this.combat.spawnBurst(new THREE.Vector3(0, 1.2, 8.2), 0xf5c23b, 28, 9, 1.0, 6);
+      }
+      this.ui.popup({
+        kicker: 'KODE RAHASIA "HIMBIDI" TERBUKA!',
+        title: 'RUANG RAHASIA BAWAH TANAH',
+        sub: 'Pintu bunker rahasia terbuka di depan Spawn Binusian Lab! Tekan [E] di pintu (atau ketik "himbidi" lagi) untuk masuk!',
+        color: '#f5c23b',
+        big: true
+      });
+      return;
+    }
+
+    // Jika sudah terbuka & sedang bermain di Hub / Ruang Rahasia: bisa langsung masuk/keluar cepat!
+    if (this.state === 'playing' && !this.transitioning) {
+      if (this.mode === 'hub' && !(this.hub && (this.hub.isLiftRiding() || this.hub.isHeliRiding()))) {
+        this.enterSecretRoom();
+      } else if (this.mode === 'secret') {
+        this.exitSecretRoom();
+      }
     }
   }
 
@@ -1647,6 +1727,84 @@ class Game {
     this.state = 'playing';
   }
 
+  // ===================== RUANG RAHASIA BAWAH TANAH HIMBIDI =====================
+  async enterSecretRoom() {
+    if (this.transitioning || !this.himbidiUnlocked) return;
+    this.transitioning = true;
+    this.audio.door();
+    this.audio.portal();
+    this.ui.setPrompt(null);
+    if (this.coop.active) this.ui.setP2Prompt(null);
+    this.ui.hideBubble();
+    this.dialog.open = false;
+
+    await this.ui.fadeTo(1, 350);
+
+    this.hub.group.visible = false;
+    this.combat.clearAll();
+    this.enemies.clearAll();
+    this.secretRoom = new SecretRoomWorld(this);
+    this.scene.add(this.secretRoom.group);
+    this.secretRoom.applyAtmosphere(this.scene);
+    this.mode = 'secret';
+
+    const st = computeStats(this.data);
+    this.player.maxHp = st.maxHp;
+    this.player.hp = st.maxHp;
+    this.player.carrying = false;
+    this.player.reset(this.secretRoom.spawn, this.secretRoom.spawnYaw);
+    this.combat.resetForRole(this.data.role);
+    this.camRig.snapBehind(this.secretRoom.spawnYaw, 0.22);
+    this._syncPlayer2At(this.secretRoom.spawn, this.secretRoom.spawnYaw);
+    this.audio.setMusic('hub');
+    this.ui.setObjective('RUANG RAHASIA BAWAH TANAH HIMBIDI — Klaim Brankas Emas, nyalakan Mode Pesta Neon RGB, & buka 3 Peti Rahasia!');
+
+    await this.ui.fadeTo(0, 350);
+    this.transitioning = false;
+    this.ui.popup({
+      kicker: 'LEVEL -1 • BAWAH TANAH',
+      title: 'HIMBIDI SECRET VAULT',
+      sub: 'Selamat datang di bunker rahasia bawah tanah HIMBIDI!',
+      color: '#f5c23b',
+      big: true
+    });
+  }
+
+  _teardownSecretRoom() {
+    if (this.secretRoom) {
+      this.secretRoom.dispose(this.scene);
+      this.secretRoom = null;
+    }
+    this.combat.clearAll();
+    this.enemies.clearAll();
+    this.mode = 'hub';
+    this.hub.group.visible = true;
+    this.hub.applyAtmosphere(this.scene);
+    this.hub.refresh(this.data);
+    const st = computeStats(this.data);
+    this.player.maxHp = st.maxHp;
+    this.player.hp = st.maxHp;
+    this.player.carrying = this.data.pending.length > 0;
+    this.player.reset(new THREE.Vector3(0, 0, 12.2), Math.PI);
+    this.camRig.snapBehind(Math.PI, 0.22);
+    this._syncPlayer2At(this.player.pos, Math.PI);
+    this.audio.setMusic('hub');
+    this._updateObjective();
+  }
+
+  async exitSecretRoom() {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    this.audio.door();
+    await this.ui.fadeTo(1, 350);
+    this._teardownSecretRoom();
+    SaveSystem.save(this.data);
+    await this.ui.fadeTo(0, 350);
+    this.transitioning = false;
+    this.state = 'playing';
+    this.ui.toast('Kembali ke permukaan Binusian Lab!');
+  }
+
   // ===================== DUNGEON FLOW =====================
   async enterStage(stageId) {
     if (this.transitioning) return;
@@ -1995,15 +2153,16 @@ class Game {
 
   // ===================== LOOP =====================
   _loop(now) {
-    this.rafId = requestAnimationFrame((t) => this._loop(t));
+    this.rafId = requestAnimationFrame(this._boundLoop);
     const dt = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
     this.input.pollGamepad(dt);
     this.audio.update();
 
-    if (window.innerWidth !== this._lastW || window.innerHeight !== this._lastH) {
-      this._applyViewportResolution(this.data.settings.quality);
+    if (this.state !== this._lastState) {
+      this._lastState = this.state;
+      this._needsRender = true;
     }
 
     if (this.state !== 'playing') {
@@ -2053,7 +2212,8 @@ class Game {
     if (this.state === 'paused') {
       if ((this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB')) && !this.ui.isVisible('controls-panel')) this.resumeGame();
       else if (this.input.wasPressed('GamepadB') && this.ui.isVisible('controls-panel')) this.ui.el['btn-controls-close'].click();
-      this._renderFrame();
+      // Skip render 60 FPS saat game jeda penuh (0% beban GPU idle; render 1x saat masuk pause atau resize!)
+      if (this._needsRender) this._renderFrame();
       this.input.endFrame();
       if (this.input2) this.input2.endFrame();
       return;
@@ -2063,7 +2223,7 @@ class Game {
       if (this.input.wasPressed('KeyI') && this.ui.isVisible('inv-modal')) this.closeModals();
       else if (this.input.wasPressed('KeyK') && this.ui.isVisible('skin-modal')) this.closeModals();
       else if ((this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB')) && (this.ui.isVisible('inv-modal') || this.ui.isVisible('armory-modal') || this.ui.isVisible('gen-modal') || this.ui.isVisible('skin-modal'))) this.closeModals();
-      this._renderFrame();
+      if (this._needsRender) this._renderFrame();
       this.input.endFrame();
       if (this.input2) this.input2.endFrame();
       return;
@@ -2122,7 +2282,9 @@ class Game {
           ? this.cyberMap.colliders
           : this.mode === 'binus' && this.binusMap
             ? this.binusMap.colliders
-            : this.hub.colliders;
+            : this.mode === 'secret' && this.secretRoom
+              ? this.secretRoom.colliders
+              : this.hub.colliders;
       this.player.update(dt, this.input, this.camRig.yaw, colliders, { stats: computeStats(this.data), canMove: false });
       this.camRig.update(dt, this.player, colliders, false);
       if (cs.t >= cs.dur) {
@@ -2169,9 +2331,10 @@ class Game {
     if (inp.wasPressed('Digit1')) this._useConsumable(1);
     if (inp.wasPressed('Digit2')) this._useConsumable(2);
 
-    const freeAim = isFreeAimRole(this.data.role);
+    const heliDrivingEarly = this.mode === 'hub' && this.hub && this.hub.isHeliRiding();
+    const freeAim = isFreeAimRole(this.data.role) && !heliDrivingEarly;
     const usingPad = inp.activeDevice !== 'kbm';
-    if (inp.wasPressed('KeyC')) {
+    if (!heliDrivingEarly && inp.wasPressed('KeyC')) {
       if (inp.locked) this._exitPointerLock(true);
       else this._requestPointerLock();
     }
@@ -2215,9 +2378,9 @@ class Game {
       }
     } else if (freeAim) {
       if (!inp.locked) {
-        // Crosshair bergerak bebas mengikuti kursor mouse 1:1 (di layar kiri saat Co-Op); Klik Kanan + geser memutar kamera
-        const W = Math.max(1, this.coop.active ? window.innerWidth * 0.5 : window.innerWidth);
-        const H = Math.max(1, window.innerHeight);
+        // Crosshair bergerak bebas mengikuti kursor mouse 1:1 (gunakan dimensi viewport ter-cache!)
+        const W = Math.max(1, this.coop.active ? this._lastW * 0.5 : this._lastW);
+        const H = Math.max(1, this._lastH);
         inp.aimX = Math.max(0.02, Math.min(0.98, inp.mouseX / W));
         inp.aimY = Math.max(0.02, Math.min(0.98, inp.mouseY / H));
         if (inp.rightDown) this.camRig.lookDelta(inp.rightDx, inp.rightDy, sens);
@@ -2260,7 +2423,9 @@ class Game {
           ? this.f1Map.colliders
           : this.mode === 'binus' && this.binusMap
             ? this.binusMap.colliders
-            : this.hub.colliders;
+            : this.mode === 'secret' && this.secretRoom
+              ? this.secretRoom.colliders
+              : this.hub.colliders;
     const targets = this.mode === 'dungeon' && this.dungeon
       ? this.dungeon.getAllTargets()
       : (this.mode === 'cyber' || this.mode === 'binus')
@@ -2283,20 +2448,34 @@ class Game {
       );
       this.combat.update(dt, [], []);
     } else if (liftRiding || heliRiding) {
-      // Sedang naik/turun Lift Kaca Panorama atau terbang dengan Helikopter 3D!
+      // Sedang naik/turun Lift Kaca Panorama atau mengendarai Helikopter 3D!
       this.ui.setPrompt(null);
-      if (this.coop.active) this.ui.setP2Prompt(null);
+      if (this.coop.active) {
+        this.ui.setP2Prompt(null);
+        if (this.input2) {
+          this.input2.poll(dt);
+          if (this.camRig2) {
+            if (this.input2.gpLookX !== 0 || this.input2.gpLookY !== 0) {
+              this.camRig2.lookDelta(this.input2.gpLookX * 920 * dt, this.input2.gpLookY * 680 * dt, sens);
+            }
+            this.camRig2.zoom(this.input2, dt);
+          }
+        }
+      }
       this.hub.update(dt, this);
+      const stillHeli = this.hub.isHeliRiding();
       const prevDist = this.camRig.targetDist;
-      if (heliRiding) this.camRig.targetDist = Math.max(prevDist, 10.5);
+      if (stillHeli) this.camRig.targetDist = Math.max(prevDist, 16.5);
       this.camRig.update(dt, this.player, [], false);
-      if (heliRiding) this.camRig.targetDist = prevDist;
+      if (stillHeli) this.camRig.targetDist = prevDist;
       if (this.coop.active && this.camRig2 && this.player2) {
         const prevD2 = this.camRig2.targetDist;
-        if (heliRiding) this.camRig2.targetDist = Math.max(prevD2, 10.5);
+        if (stillHeli) this.camRig2.targetDist = Math.max(prevD2, 16.5);
         this.camRig2.update(dt, this.player2, [], false);
-        if (heliRiding) this.camRig2.targetDist = prevD2;
+        if (stillHeli) this.camRig2.targetDist = prevD2;
       }
+      // Pastikan player & label P1/P2 tetap 100% tersembunyi di dalam kokpit setelah CameraRig.update()!
+      if (stillHeli) this.hub._setPassengersHidden(true);
       this.combat.update(dt, [], []);
     } else {
       // Hitung titik bidik 3D di bawah crosshair sebelum menembak/melempar
@@ -2334,7 +2513,8 @@ class Game {
         flySpeed: this.admin.flySpeed
       });
       if (this.admin.fly && !this.player.isDefeated && Math.random() < 0.45) {
-        this.combat.spawnBurst(this.player.pos.clone().add(new THREE.Vector3(0, 0.15, 0)), 0x8fe000, 1, 2.2, 0.45, 4);
+        this._tmpVec.set(this.player.pos.x, this.player.pos.y + 0.15, this.player.pos.z);
+        this.combat.spawnBurst(this._tmpVec, 0x8fe000, 1, 2.2, 0.45, 4);
       }
       this.camRig.update(dt, this.player, colliders, this.player.sprinting);
 
@@ -2354,7 +2534,13 @@ class Game {
           if (inp2.wasPressed('KeyF')) this.combat.trySkill2P2(targets);
         }
 
-        const p2Stats = computeStats({ ...this.data, role: this.coop.p2Role });
+        // Reuse objek proxy P2 (hindari { ...this.data } spread clone setiap frame!)
+        const p2p = this._p2DataProxy;
+        p2p.role = this.coop.p2Role;
+        p2p.equipped = this.data.equipped;
+        p2p.rigs = this.data.rigs;
+        p2p.components = this.data.components;
+        const p2Stats = computeStats(p2p);
         this.player2.update(dt, inp2, this.camRig2.yaw, colliders, {
           stats: p2Stats,
           canMove: !this.player2.isDefeated,
@@ -2399,10 +2585,10 @@ class Game {
           } else {
             this.projVec.copy(this.hub.npcHeadPos).project(this.camera);
             const vis = this.projVec.z < 1;
-            const viewW = this.coop.active ? window.innerWidth * 0.5 : window.innerWidth;
+            const viewW = this.coop.active ? this._lastW * 0.5 : this._lastW;
             this.ui.positionBubble(
               (this.projVec.x * 0.5 + 0.5) * viewW,
-              (-this.projVec.y * 0.5 + 0.5) * window.innerHeight,
+              (-this.projVec.y * 0.5 + 0.5) * this._lastH,
               vis
             );
           }
@@ -2456,6 +2642,16 @@ class Game {
         if (inter && inp.wasPressed('KeyE')) inter.action();
         if (this.coop.active && this.player2 && !this.player2.isDefeated) {
           const inter2 = this.binusMap.getInteractable(this.player2.pos);
+          this.ui.setP2Prompt(inter2 ? inter2.label() : null, this.input2.activeDevice);
+          if (inter2 && this.input2.wasPressed('KeyE')) inter2.action();
+        } else if (this.coop.active) this.ui.setP2Prompt(null);
+      } else if (this.mode === 'secret' && this.secretRoom) {
+        this.secretRoom.update(dt);
+        const inter = !this.player.isDefeated ? this.secretRoom.getInteractable(this.player.pos) : null;
+        this.ui.setPrompt(inter ? inter.label() : null);
+        if (inter && inp.wasPressed('KeyE')) inter.action();
+        if (this.coop.active && this.player2 && !this.player2.isDefeated) {
+          const inter2 = this.secretRoom.getInteractable(this.player2.pos);
           this.ui.setP2Prompt(inter2 ? inter2.label() : null, this.input2.activeDevice);
           if (inter2 && this.input2.wasPressed('KeyE')) inter2.action();
         } else if (this.coop.active) this.ui.setP2Prompt(null);
@@ -2534,7 +2730,8 @@ class Game {
     }
 
     const role = ROLES[this.data.role];
-    const buffs = [];
+    const buffs = this._buffsBuf;
+    buffs.length = 0;
     if (this.admin.fly) buffs.push('HIMTI FLY ON');
     if (this.admin.god) buffs.push('GOD MODE');
     if (this.admin.noCd) buffs.push('NO CD');
@@ -2548,37 +2745,47 @@ class Game {
       ? 'NYAWA: ' + '\u2665 '.repeat(Math.max(0, this.dungeon.lives)).trim()
       : '';
 
-    this.ui.updateHUD(dt, {
-      hp: this.player.hp,
-      maxHp: this.player.maxHp,
-      stamina: this.player.stamina,
-      roleName: role.name,
-      roleColor: role.css,
-      cudaText: formatNum(this.data.cuda),
-      cudaRateText: rate.rate > 0 ? `+${rate.rate}/s` : '',
-      scrapText: formatNum(this.data.scrap),
-      crystalText: formatNum(this.data.crystals || 0),
-      genText: String(this.data.activeGen),
-      skillName: role.skill,
-      skillFrac: role.skillCd > 0 ? this.combat.skillCd / role.skillCd : 0,
-      skillText: this.combat.skillCd > 0 ? Math.ceil(this.combat.skillCd) + 's' : '',
-      skill2Name: role.skill2,
-      skill2Frac: role.skill2Cd > 0 ? this.combat.skill2Cd / role.skill2Cd : 0,
-      skill2Text: this.combat.skill2Cd > 0 ? Math.ceil(this.combat.skill2Cd) + 's' : '',
-      repair: this.data.consumables.repair,
-      energy: this.data.consumables.energy,
-      buffText: buffs.join(' \u2022 '),
-      device: inp.activeDevice,
-      crosshair: freeAim && !this._adminHovered && !f1Driving && !heliRiding,
-      crosshairX: this.coop.active ? inp.aimX * 0.5 : inp.aimX,
-      crosshairY: inp.aimY,
-      crosshairColor: role.css,
-      crosshairLocked: !!this.combat.aimTarget,
-      crosshairBloom: this.combat.crosshairBloom,
-      lockHint: !freeAim && !usingPad && !this.input.locked,
-      livesText,
-      ammoText
-    });
+    // Cache hasil format angka (hanya format ulang jika integer berubah!)
+    const fc = this._fmtCache;
+    const cudaI = Math.floor(this.data.cuda);
+    if (cudaI !== fc.cudaK) { fc.cudaK = cudaI; fc.cudaS = formatNum(cudaI); }
+    const scrapI = Math.floor(this.data.scrap);
+    if (scrapI !== fc.scrapK) { fc.scrapK = scrapI; fc.scrapS = formatNum(scrapI); }
+    const crysI = Math.floor(this.data.crystals || 0);
+    if (crysI !== fc.crysK) { fc.crysK = crysI; fc.crysS = formatNum(crysI); }
+    if (rate.rate !== fc.rateK) { fc.rateK = rate.rate; fc.rateS = rate.rate > 0 ? `+${rate.rate}/s` : ''; }
+
+    const hs = this._hudState;
+    hs.hp = this.player.hp;
+    hs.maxHp = this.player.maxHp;
+    hs.stamina = this.player.stamina;
+    hs.roleName = role.name;
+    hs.roleColor = role.css;
+    hs.cudaText = fc.cudaS;
+    hs.cudaRateText = fc.rateS;
+    hs.scrapText = fc.scrapS;
+    hs.crystalText = fc.crysS;
+    hs.genText = String(this.data.activeGen);
+    hs.skillName = role.skill;
+    hs.skillFrac = role.skillCd > 0 ? this.combat.skillCd / role.skillCd : 0;
+    hs.skillText = this.combat.skillCd > 0 ? Math.ceil(this.combat.skillCd) + 's' : '';
+    hs.skill2Name = role.skill2;
+    hs.skill2Frac = role.skill2Cd > 0 ? this.combat.skill2Cd / role.skill2Cd : 0;
+    hs.skill2Text = this.combat.skill2Cd > 0 ? Math.ceil(this.combat.skill2Cd) + 's' : '';
+    hs.repair = this.data.consumables.repair;
+    hs.energy = this.data.consumables.energy;
+    hs.buffText = buffs.length > 0 ? buffs.join(' \u2022 ') : '';
+    hs.device = inp.activeDevice;
+    hs.crosshair = freeAim && !this._adminHovered && !f1Driving && !heliRiding;
+    hs.crosshairX = this.coop.active ? inp.aimX * 0.5 : inp.aimX;
+    hs.crosshairY = inp.aimY;
+    hs.crosshairColor = role.css;
+    hs.crosshairLocked = !!this.combat.aimTarget;
+    hs.crosshairBloom = this.combat.crosshairBloom;
+    hs.lockHint = !freeAim && !usingPad && !this.input.locked && !f1Driving && !heliRiding;
+    hs.livesText = livesText;
+    hs.ammoText = ammoText;
+    this.ui.updateHUD(dt, hs);
 
     if (this.coop.active && this.player2) {
       const r2 = ROLES[this.coop.p2Role] || ROLES.sword;
@@ -2586,21 +2793,21 @@ class Game {
       const p2Stat = this.coop.p2RespawnT > 0
         ? `BANGKIT DALAM ${Math.ceil(this.coop.p2RespawnT)}s...`
         : (this.coop.p1RespawnT > 0 ? `P1 BANGKIT ${Math.ceil(this.coop.p1RespawnT)}s!` : '');
-      this.ui.updateP2HUD({
-        hp: this.player2.hp,
-        maxHp: this.player2.maxHp,
-        stamina: this.player2.stamina,
-        roleName: r2.name,
-        roleColor: r2.css,
-        statusText: p2Stat,
-        skillName: r2.skill,
-        skillFrac: r2.skillCd > 0 ? s2.skillCd / r2.skillCd : 0,
-        skillText: s2.skillCd > 0 ? Math.ceil(s2.skillCd) + 's' : '',
-        skill2Name: r2.skill2,
-        skill2Frac: r2.skill2Cd > 0 ? s2.skill2Cd / r2.skill2Cd : 0,
-        skill2Text: s2.skill2Cd > 0 ? Math.ceil(s2.skill2Cd) + 's' : '',
-        device: this.input2 ? this.input2.activeDevice : 'kbm'
-      });
+      const h2 = this._p2HudState;
+      h2.hp = this.player2.hp;
+      h2.maxHp = this.player2.maxHp;
+      h2.stamina = this.player2.stamina;
+      h2.roleName = r2.name;
+      h2.roleColor = r2.css;
+      h2.statusText = p2Stat;
+      h2.skillName = r2.skill;
+      h2.skillFrac = r2.skillCd > 0 ? s2.skillCd / r2.skillCd : 0;
+      h2.skillText = s2.skillCd > 0 ? Math.ceil(s2.skillCd) + 's' : '';
+      h2.skill2Name = r2.skill2;
+      h2.skill2Frac = r2.skill2Cd > 0 ? s2.skill2Cd / r2.skill2Cd : 0;
+      h2.skill2Text = s2.skill2Cd > 0 ? Math.ceil(s2.skill2Cd) + 's' : '';
+      h2.device = this.input2 ? this.input2.activeDevice : 'kbm';
+      this.ui.updateP2HUD(h2);
     }
   }
 }

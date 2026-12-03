@@ -1,7 +1,7 @@
 // binusmap.js — Map Dunia "GEDUNG BINUS UNIVERSITY" (sesuai foto referensi: blok kaca biru langit + kisi putih + logo BINUS + podium fin vertikal + skyline apartemen + HIMTI Booth & Hackathon Raid).
 import * as THREE from 'three';
 import { RARITIES, generateEquipment, formatNum } from './items.js';
-import { canvasTexture, makeCanvas, makeLabelSprite, roundRect, addSurfaceGrain, makeBumpFromCanvas, brushedMetalTexture } from './world.js';
+import { canvasTexture, makeCanvas, makeLabelSprite, roundRect, addSurfaceGrain, makeBumpFromCanvas, brushedMetalTexture, spawnBambooForestFromGLB } from './world.js';
 import { disposeTree } from './player.js';
 
 // ===================== TEKSTUR REALISTIS GEDUNG BINUS & KOTA =====================
@@ -265,11 +265,46 @@ export class BinusMapWorld {
   }
 
   _buildSkyAndLights() {
+    const anis = this.game.renderer ? Math.min(8, this.game.renderer.capabilities.getMaxAnisotropy()) : 4;
+    const fallbackSky = sunnyCitySkyTexture();
+    const skyMat = new THREE.MeshBasicMaterial({
+      map: fallbackSky,
+      side: THREE.BackSide,
+      fog: false,
+      toneMapped: false
+    });
     this.skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(280, 28, 18),
-      new THREE.MeshBasicMaterial({ map: sunnyCitySkyTexture(), side: THREE.BackSide, fog: false })
+      new THREE.SphereGeometry(280, 48, 32),
+      skyMat
     );
+    this.skyDome.position.y = -2;
+    this.skyDome.rotation.y = 2.4;
     this.group.add(this.skyDome);
+
+    const skyLoader = new THREE.TextureLoader();
+    skyLoader.load(
+      'assets/sky_anime.jpg',
+      (tex) => {
+        if (!this.skyDome || !this.skyDome.parent) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.repeat.set(-1, 1);
+        tex.offset.set(1, 0);
+        tex.anisotropy = anis;
+        tex.needsUpdate = true;
+        if (skyMat.map && skyMat.map !== tex) skyMat.map.dispose();
+        skyMat.map = tex;
+        skyMat.needsUpdate = true;
+      },
+      undefined,
+      (err) => {
+        console.warn('[BinusMap] Gagal memuat assets/sky_anime.jpg:', err);
+      }
+    );
 
     this.group.add(new THREE.HemisphereLight(0xeef8ff, 0x607890, 1.15));
     const sun = new THREE.DirectionalLight(0xfff9ee, 1.75);
@@ -374,25 +409,19 @@ export class BinusMapWorld {
     emblem.position.set(22.8, 7.6, zBase + 11.1);
     this.group.add(emblem);
 
-    // 4. Planter Bambu Hijau Modern sepanjang depan podium kampus BINUS (bebas bola bush bulat!)
-    const bamMat = new THREE.MeshStandardMaterial({ color: 0x4f9438, roughness: 0.5 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x62ad3a, roughness: 0.6, side: THREE.DoubleSide });
+    // 4. Planter Bambu 3D (assets/bamboo.glb) sepanjang depan podium kampus BINUS!
+    const binusBamboos = [];
     for (const px of [-20, -12, -4, 4, 24, 28, 32]) {
       this._box(2.6, 0.7, 2.2, m.white, px, 0.35, zBase + 12.2, true);
-      for (let k = 0; k < 4; k++) {
-        const ox = (k - 1.5) * 0.45;
-        const oz = (k % 2 === 0 ? -0.28 : 0.28);
-        const bh = 4.2 + (k % 3) * 0.9;
-        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.09, bh, 8), bamMat);
-        stalk.position.set(px + ox, 0.7 + bh * 0.5, zBase + 12.2 + oz);
-        stalk.rotation.z = (k - 1.5) * 0.04;
-        this.group.add(stalk);
-        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 5), leafMat);
-        frond.position.set(px + ox, 0.7 + bh, zBase + 12.2 + oz);
-        frond.rotation.set(0.3, k * 1.2, (k - 1.5) * 0.25);
-        this.group.add(frond);
-      }
+      binusBamboos.push({
+        x: px, y: 0.65, z: zBase + 12.2,
+        scaleY: 0.56,
+        scaleXZ: 0.38,
+        rotY: px * 0.45,
+        colorIdx: Math.abs(px) % 4
+      });
     }
+    spawnBambooForestFromGLB(this.group, binusBamboos);
 
     // Monumen Tugu "BINUS UNIVERSITY" di tengah plaza depan
     const monTex = canvasTexture(makeCanvas(512, 160, (g, W, H) => {

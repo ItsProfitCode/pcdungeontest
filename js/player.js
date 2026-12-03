@@ -1,6 +1,7 @@
 // player.js — input, karakter blocky ala Roblox (animasi prosedural), fisika gerak, dan kamera 1st/3rd person.
 import * as THREE from 'three';
-import { ROLES, DEFAULT_SKIN } from './items.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { ROLES, DEFAULT_SKIN, queryCollidersAABB } from './items.js';
 
 export const PLAYER_RADIUS = 0.4;
 export const PLAYER_HEIGHT = 2.1;
@@ -496,83 +497,204 @@ function makeKeycapTexture() {
   return t;
 }
 
+// Cache global model 3D Blades of Chaos (assets/blades_of_chaos.glb) agar hanya dimuat 1x untuk P1, P2 Co-Op, Pedestal, Armory, & Lemparan Rantai
+let _chaosBladePromise = null;
+function loadChaosBladeModel() {
+  if (!_chaosBladePromise) {
+    _chaosBladePromise = new Promise((resolve) => {
+      const loader = new GLTFLoader();
+      loader.load(
+        'assets/blades_of_chaos.glb',
+        (gltf) => {
+          const root = gltf.scene;
+          const seenMats = new Set();
+          root.traverse((o) => {
+            if (!o.isMesh) return;
+            o.castShadow = true;
+            o.receiveShadow = true;
+            o.userData.sharedAsset = true;
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            for (const mt of mats) {
+              if (!mt || seenMats.has(mt)) continue;
+              seenMats.add(mt);
+              mt.side = THREE.DoubleSide;
+              mt.metalness = 0.52;
+              mt.roughness = 0.72;
+              // Sedikit bara hangat di logam pedang agar terlihat jelas di Dungeon gelap maupun Hub terang
+              mt.emissive = new THREE.Color(0x2a0b02);
+              mt.emissiveIntensity = 0.35;
+              mt.needsUpdate = true;
+            }
+          });
+          resolve(root);
+        },
+        undefined,
+        (err) => {
+          console.warn('[createChaosBladeMesh] Gagal memuat assets/blades_of_chaos.glb:', err);
+          resolve(null);
+        }
+      );
+    });
+  }
+  return _chaosBladePromise;
+}
+
 export function createChaosBladeMesh(withForearmLinks = false) {
   const g = new THREE.Group();
   const dark = new THREE.MeshStandardMaterial({ color: 0x23282c, roughness: 0.45, metalness: 0.55 });
-  const bronze = new THREE.MeshStandardMaterial({ color: 0x9c6e2c, roughness: 0.3, metalness: 0.8 });
-  const magma = new THREE.MeshStandardMaterial({ color: 0xff5a1a, emissive: 0xff3b00, emissiveIntensity: 1.4 });
-  const obs = new THREE.MeshStandardMaterial({ color: 0x1d2026, roughness: 0.3, metalness: 0.75 });
   if (withForearmLinks) {
     const linkGeo = new THREE.TorusGeometry(0.065, 0.018, 10, 20);
     for (let i = 0; i < 4; i++) {
       const link = new THREE.Mesh(linkGeo, dark);
-      link.position.set(0, 0.1 + i * 0.11, 0);
+      link.position.set(0, 0.14 + i * 0.11, 0);
       link.rotation.set(i % 2 ? Math.PI / 2 : 0, i * 0.6, 0);
       g.add(link);
     }
   }
-  const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.28, 20), dark);
-  hilt.position.set(0, -0.02, 0);
-  g.add(hilt);
-  const guard = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.036, 12, 24, Math.PI), bronze);
-  guard.position.set(0, -0.17, 0.02);
-  guard.rotation.z = Math.PI;
-  g.add(guard);
-  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 1), magma);
-  core.position.set(0, -0.17, 0.08);
-  g.add(core);
-  const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.52, 20), obs);
-  b1.scale.set(0.28, 1, 1);
-  b1.position.set(0, -0.45, 0.04);
-  b1.rotation.x = 0.08;
-  b1.castShadow = true;
-  g.add(b1);
-  const b2 = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.52, 20), obs);
-  b2.scale.set(0.26, 1, 1);
-  b2.position.set(0, -0.88, 0.13);
-  b2.rotation.x = Math.PI + 0.22;
-  b2.castShadow = true;
-  g.add(b2);
-  const edge = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.8, 18), magma);
-  edge.scale.set(0.22, 1, 0.55);
-  edge.position.set(0, -0.68, 0.17);
-  edge.rotation.x = Math.PI + 0.15;
-  g.add(edge);
 
-  // Aura Api menyala membungkus bilah Blades of Chaos
+  // Fallback ringan sementara assets/blades_of_chaos.glb dimuat
+  const fb = new THREE.Group();
+  const fbMat = new THREE.MeshStandardMaterial({ color: 0x2b2826, roughness: 0.45, metalness: 0.55 });
+  const fbHilt = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.28, 14), fbMat);
+  fb.add(fbHilt);
+  const fbBlade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.92, 0.22), fbMat);
+  fbBlade.position.set(0, -0.68, 0.06);
+  fb.add(fbBlade);
+  g.add(fb);
+
+  loadChaosBladeModel().then((master) => {
+    if (!master || g.userData.disposed) return;
+    if (fb.parent === g) {
+      g.remove(fb);
+      disposeTree(fb);
+    }
+    const clone = master.clone(true);
+    clone.traverse((o) => { if (o.isMesh) o.userData.sharedAsset = true; });
+    g.add(clone);
+  });
+
+  // Aura Api Chaos lembut memeluk tepi bilah tanpa menutupi detail ukiran 3D Blades of Chaos!
   const fireOuter = new THREE.MeshBasicMaterial({
-    color: 0xff5a12,
+    color: 0xff4e0e,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.26,
     blending: THREE.AdditiveBlending,
     depthWrite: false
   });
   const fireInner = new THREE.MeshBasicMaterial({
-    color: 0xffd240,
+    color: 0xffc43a,
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.32,
     blending: THREE.AdditiveBlending,
     depthWrite: false
   });
   const flames = [];
-  for (let i = 0; i < 4; i++) {
-    const fl = new THREE.Mesh(new THREE.ConeGeometry(0.11 + (i % 2) * 0.04, 0.42 + (i % 2) * 0.16, 8), i % 2 === 0 ? fireOuter : fireInner);
-    fl.position.set(((i % 2) - 0.5) * 0.06, -0.35 - i * 0.2, 0.16);
-    fl.rotation.x = Math.PI + 0.15;
+  for (let i = 0; i < 3; i++) {
+    const fl = new THREE.Mesh(new THREE.ConeGeometry(0.085 + (i % 2) * 0.025, 0.34, 8), i % 2 === 0 ? fireOuter : fireInner);
+    fl.position.set(((i % 2) - 0.5) * 0.04, -0.52 - i * 0.24, 0.14);
+    fl.rotation.x = Math.PI + 0.14;
     fl.userData.baseY = fl.position.y;
     g.add(fl);
     flames.push(fl);
   }
-  const glowShell = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.55, 6, 10), fireOuter);
+  const glowShell = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.58, 6, 10), fireOuter);
   glowShell.scale.set(0.55, 1, 1.15);
-  glowShell.position.set(0, -0.64, 0.12);
+  glowShell.position.set(0, -0.78, 0.05);
+  glowShell.userData.baseY = -0.78;
   g.add(glowShell);
   flames.push(glowShell);
+
   g.userData.flames = flames;
   return g;
 }
 
 // ===================== SENJATA PER ROLE =====================
+// Cache global model 3D Dual Blade (Tonfa Plasma) agar hanya dimuat 1x untuk P1, P2 Co-Op, Pedestal, & Armory
+let _dualBladePromise = null;
+function loadDualBladeModel() {
+  if (!_dualBladePromise) {
+    _dualBladePromise = new Promise((resolve) => {
+      const loader = new GLTFLoader();
+      loader.load(
+        'assets/dual_blade.glb',
+        (gltf) => {
+          const root = gltf.scene;
+          const seenMats = new Set();
+          root.traverse((o) => {
+            if (!o.isMesh) return;
+            o.castShadow = true;
+            o.receiveShadow = true;
+            o.userData.sharedAsset = true;
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            for (const mt of mats) {
+              if (!mt || seenMats.has(mt)) continue;
+              seenMats.add(mt);
+              mt.side = THREE.DoubleSide;
+              if (mt.name === 'PlasmaGlow') {
+                mt.emissive = new THREE.Color(0xff3808);
+                mt.emissiveIntensity = 2.6;
+              }
+              mt.needsUpdate = true;
+            }
+          });
+          resolve(root);
+        },
+        undefined,
+        (err) => {
+          console.warn('[buildWeapon] Gagal memuat assets/dual_blade.glb:', err);
+          resolve(null);
+        }
+      );
+    });
+  }
+  return _dualBladePromise;
+}
+
+// Cache global model 3D Hand RailGun (assets/railgun.glb) agar hanya dimuat 1x untuk P1, P2 Co-Op, Pedestal, & Armory
+let _railgunPromise = null;
+function loadRailgunModel() {
+  if (!_railgunPromise) {
+    _railgunPromise = new Promise((resolve) => {
+      const loader = new GLTFLoader();
+      loader.load(
+        'assets/railgun.glb',
+        (gltf) => {
+          const root = gltf.scene;
+          const seenMats = new Set();
+          root.traverse((o) => {
+            if (!o.isMesh) return;
+            o.castShadow = true;
+            o.receiveShadow = true;
+            o.userData.sharedAsset = true;
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            for (const mt of mats) {
+              if (!mt || seenMats.has(mt)) continue;
+              seenMats.add(mt);
+              mt.side = THREE.DoubleSide;
+              if (mt.name === 'HandRailGun_screen') {
+                mt.emissiveIntensity = 1.45;
+              } else {
+                // Batasi metalness agar tetap cerah & detail di pencahayaan langsung tanpa envMap
+                mt.metalness = 0.56;
+                mt.roughness = 0.78;
+                mt.emissiveIntensity = 2.2;
+              }
+              mt.needsUpdate = true;
+            }
+          });
+          resolve(root);
+        },
+        undefined,
+        (err) => {
+          console.warn('[buildWeapon] Gagal memuat assets/railgun.glb:', err);
+          resolve(null);
+        }
+      );
+    });
+  }
+  return _railgunPromise;
+}
+
 // Senjata menjulur ke arah -Y lokal tangan (perpanjangan lengan).
 export function buildWeapon(roleId) {
   const role = ROLES[roleId] || ROLES.assassin;
@@ -595,24 +717,50 @@ export function buildWeapon(roleId) {
   let flames = null;
   switch (roleId) {
     case 'assassin': {
-      const mk = (g) => {
-        B(0.09, 0.24, 0.09, dark, 0, -0.02, 0, g);
-        B(0.24, 0.05, 0.14, accent, 0, -0.16, 0, g);
-        B(0.05, 0.62, 0.14, steel, 0, -0.5, 0.02, g);
-        B(0.056, 0.6, 0.03, glow, 0, -0.5, 0.09, g);
+      // Model 3D Cyberpunk Tonfa Dual Blade (assets/dual_blade.glb) + fallback ringan sementara saat loading
+      const mkDual = (g) => {
+        const fb = new THREE.Group();
+        B(0.09, 0.24, 0.09, dark, 0, -0.02, 0, fb);
+        B(0.24, 0.05, 0.14, accent, 0, -0.16, 0, fb);
+        B(0.05, 0.62, 0.14, steel, 0, -0.5, 0.02, fb);
+        B(0.056, 0.6, 0.03, glow, 0, -0.5, 0.09, fb);
+        g.add(fb);
+        loadDualBladeModel().then((master) => {
+          if (!master || g.userData.disposed) return;
+          if (fb.parent === g) {
+            g.remove(fb);
+            disposeTree(fb);
+          }
+          const clone = master.clone(true);
+          clone.traverse((o) => { if (o.isMesh) o.userData.sharedAsset = true; });
+          g.add(clone);
+        });
         return g;
       };
-      mk(right);
-      left = mk(new THREE.Group());
+      mkDual(right);
+      left = mkDual(new THREE.Group());
       break;
     }
     case 'marksman': {
-      B(0.12, 0.3, 0.26, dark, 0, 0.08, -0.04, right);
-      B(0.18, 0.95, 0.22, dark, 0, -0.45, 0.02, right);
-      B(0.04, 0.9, 0.04, glow, 0.11, -0.5, 0.09, right);
-      B(0.04, 0.9, 0.04, glow, -0.11, -0.5, 0.09, right);
-      for (let i = 0; i < 3; i++) B(0.24, 0.06, 0.28, accent, 0, -0.25 - i * 0.25, 0.02, right);
-      B(0.1, 0.12, 0.1, glow, 0, -0.98, 0.02, right);
+      // Model 3D Hand RailGun (assets/railgun.glb) + fallback ringan sementara saat loading
+      const fb = new THREE.Group();
+      B(0.12, 0.3, 0.26, dark, 0, 0.08, -0.04, fb);
+      B(0.18, 0.95, 0.22, dark, 0, -0.45, 0.02, fb);
+      B(0.04, 0.9, 0.04, glow, 0.11, -0.5, 0.09, fb);
+      B(0.04, 0.9, 0.04, glow, -0.11, -0.5, 0.09, fb);
+      for (let i = 0; i < 3; i++) B(0.24, 0.06, 0.28, accent, 0, -0.25 - i * 0.25, 0.02, fb);
+      B(0.1, 0.12, 0.1, glow, 0, -0.98, 0.02, fb);
+      right.add(fb);
+      loadRailgunModel().then((master) => {
+        if (!master || right.userData.disposed) return;
+        if (fb.parent === right) {
+          right.remove(fb);
+          disposeTree(fb);
+        }
+        const clone = master.clone(true);
+        clone.traverse((o) => { if (o.isMesh) o.userData.sharedAsset = true; });
+        right.add(clone);
+      });
       break;
     }
     case 'guardian': {
@@ -763,6 +911,7 @@ export function buildWeapon(roleId) {
 
 export function disposeTree(obj) {
   obj.traverse((o) => {
+    if (o.userData && o.userData.sharedAsset) return;
     if (o.geometry) o.geometry.dispose();
     if (o.material) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
@@ -885,6 +1034,7 @@ export class Player {
     this.handR.add(this.skinAccHandR);
     this.skinId = DEFAULT_SKIN;
     this.skinAnim = {};
+    this._colBuf = [];
 
     // Komponen yang diekstrak + tractor beam hijau ala R.E.P.O.
     this.carryBox = new THREE.Group();
@@ -992,9 +1142,11 @@ export class Player {
     const role = ROLES[roleId] || ROLES.assassin;
     this.roleId = role.id;
     if (this.weapon) {
+      this.weapon.right.traverse((o) => { o.userData.disposed = true; });
       if (this.weapon.right.parent) this.weapon.right.parent.remove(this.weapon.right);
       disposeTree(this.weapon.right);
       if (this.weapon.left) {
+        this.weapon.left.traverse((o) => { o.userData.disposed = true; });
         if (this.weapon.left.parent) this.weapon.left.parent.remove(this.weapon.left);
         disposeTree(this.weapon.left);
       }
@@ -1648,16 +1800,21 @@ export class Player {
     const r = PLAYER_RADIUS;
     p.x += v.x * dt;
     p.z += v.z * dt;
+    // Query Spatial Hash Grid 1x per frame di sekitar AABB pemain (O(1) vs 4x full scan semua collider!)
+    const pad = r + 1.25;
+    const nearCols = queryCollidersAABB(colliders, p.x - pad, p.z - pad, p.x + pad, p.z + pad, this._colBuf);
+    const nLen = nearCols.length;
+    const r2 = r * r;
     for (let iter = 0; iter < 2; iter++) {
-      for (let i = 0; i < colliders.length; i++) {
-        const b = colliders[i];
+      for (let i = 0; i < nLen; i++) {
+        const b = nearCols[i];
         if (b.max.y <= p.y + STEP_HEIGHT || b.min.y >= p.y + PLAYER_HEIGHT) continue;
         const cx = clamp(p.x, b.min.x, b.max.x);
         const cz = clamp(p.z, b.min.z, b.max.z);
         const dx = p.x - cx;
         const dz = p.z - cz;
         const d2 = dx * dx + dz * dz;
-        if (d2 >= r * r) continue;
+        if (d2 >= r2) continue;
         if (d2 > 1e-8) {
           const d = Math.sqrt(d2);
           const nx = dx / d;
@@ -1686,8 +1843,8 @@ export class Player {
 
     // Langit-langit
     if (v.y > 0) {
-      for (let i = 0; i < colliders.length; i++) {
-        const b = colliders[i];
+      for (let i = 0; i < nLen; i++) {
+        const b = nearCols[i];
         if (b.min.y < oldY + PLAYER_HEIGHT - 0.01 || b.min.y > p.y + PLAYER_HEIGHT) continue;
         if (this._overlapXZ(b, r * 0.8)) {
           p.y = b.min.y - PLAYER_HEIGHT;
@@ -1698,8 +1855,8 @@ export class Player {
 
     // Tanah
     let ground = 0;
-    for (let i = 0; i < colliders.length; i++) {
-      const b = colliders[i];
+    for (let i = 0; i < nLen; i++) {
+      const b = nearCols[i];
       if (b.max.y > p.y + STEP_HEIGHT + 0.01 || b.max.y <= ground) continue;
       if (this._overlapXZ(b, r * 0.7)) ground = b.max.y;
     }
@@ -1911,12 +2068,19 @@ export class Player {
     }
 
     const k = 1 - Math.exp(-dt * 18);
-    const ka = Math.min(1, k * 2.5);
+    const ka = snap ? Math.min(1, k * 2.5) : k;
     const C = this._c;
-    for (const key in T) {
-      const kk = snap && key.charCodeAt(0) === 97 && key.charCodeAt(1) === 114 ? ka : k; // 'ar' = arm
-      C[key] += (T[key] - C[key]) * kk;
-    }
+    // Unrolled lerp (hindari for..in enumerasi properti objek tiap frame!)
+    C.legL  += (T.legL  - C.legL)  * k;
+    C.legR  += (T.legR  - C.legR)  * k;
+    C.armLx += (T.armLx - C.armLx) * ka;
+    C.armRx += (T.armRx - C.armRx) * ka;
+    C.armLz += (T.armLz - C.armLz) * ka;
+    C.armRz += (T.armRz - C.armRz) * ka;
+    C.twist += (T.twist - C.twist) * k;
+    C.headX += (T.headX - C.headX) * k;
+    C.lean  += (T.lean  - C.lean)  * k;
+    C.bodyY += (T.bodyY - C.bodyY) * k;
     this.legL.rotation.x = C.legL;
     this.legR.rotation.x = C.legR;
     this.armL.rotation.x = C.armLx;
@@ -2003,6 +2167,7 @@ export class CameraRig {
     this.tmp = new THREE.Vector3();
     this.camPos = new THREE.Vector3();
     this.lookAt = new THREE.Vector3();
+    this._colBuf = [];
   }
 
   get firstPerson() { return this.collDist < 0.7; }
@@ -2054,11 +2219,21 @@ export class CameraRig {
     this.dir.set(Math.sin(this.yaw) * cp, -Math.sin(this.pitch), Math.cos(this.yaw) * cp);
 
     let allowed = this.dist;
-    if (allowed > 0.01) {
+    if (allowed > 0.01 && colliders && colliders.length > 0) {
       this.ray.origin.copy(this.target);
       this.ray.direction.copy(this.dir).negate();
-      for (let i = 0; i < colliders.length; i++) {
-        const b = colliders[i];
+      const endX = this.target.x + this.ray.direction.x * (allowed + 0.5);
+      const endZ = this.target.z + this.ray.direction.z * (allowed + 0.5);
+      const nearCols = queryCollidersAABB(
+        colliders,
+        Math.min(this.target.x, endX) - 0.5,
+        Math.min(this.target.z, endZ) - 0.5,
+        Math.max(this.target.x, endX) + 0.5,
+        Math.max(this.target.z, endZ) + 0.5,
+        this._colBuf
+      );
+      for (let i = 0; i < nearCols.length; i++) {
+        const b = nearCols[i];
         if (b.containsPoint(this.target)) continue;
         const hit = this.ray.intersectBox(b, this.tmp);
         if (hit) {

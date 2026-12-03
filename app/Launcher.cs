@@ -31,6 +31,8 @@ namespace StealAPC3D
             { ".svg",  "image/svg+xml" },
             { ".webp", "image/webp" },
             { ".wasm", "application/wasm" },
+            { ".glb",  "model/gltf-binary" },
+            { ".gltf", "model/gltf+json" },
             { ".txt",  "text/plain; charset=utf-8" }
         };
 

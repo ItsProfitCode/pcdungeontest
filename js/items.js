@@ -257,7 +257,18 @@ export function computeStats(data) {
 }
 
 export function formatNum(n) {
-  return Math.floor(n).toLocaleString('id-ID');
+  // Formatter ribuan dot-separated cepat tanpa Intl.NumberFormat (jauh lebih ringan di loop 60 FPS)
+  const v = Math.floor(n);
+  if (v > -1000 && v < 1000) return String(v);
+  const neg = v < 0;
+  const s = String(neg ? -v : v);
+  let out = '';
+  const len = s.length;
+  for (let i = 0; i < len; i++) {
+    if (i > 0 && (len - i) % 3 === 0) out += '.';
+    out += s[i];
+  }
+  return neg ? '-' + out : out;
 }
 
 // ===================== PERLENGKAPAN, DROP & UPGRADE =====================
@@ -485,5 +496,106 @@ export const SKINS = {
     desc: 'Kostum merah-hitam taktis, mata topeng putih ekspresif & sepasang katana menyilang di punggung!'
   }
 };
+
+// ===================== SPATIAL HASH GRID 2D (O(1) COLLIDER LOOKUP, ZERO-ALLOC) =====================
+export class ColliderGrid {
+  constructor(colliders, cellSize = 12) {
+    this.cellSize = cellSize;
+    this.invCell = 1 / cellSize;
+    this.cells = new Map();
+    this.colliders = colliders || [];
+    this._stamps = new Int32Array(this.colliders.length);
+    this._stamp = 0;
+    this.rebuild(this.colliders);
+  }
+
+  rebuild(colliders) {
+    this.colliders = colliders || [];
+    this.cells.clear();
+    if (this._stamps.length < this.colliders.length) {
+      this._stamps = new Int32Array(this.colliders.length);
+    }
+    this._stamp = 0;
+    const inv = this.invCell;
+    for (let i = 0; i < this.colliders.length; i++) {
+      const b = this.colliders[i];
+      const x0 = Math.floor(b.min.x * inv);
+      const x1 = Math.floor(b.max.x * inv);
+      const z0 = Math.floor(b.min.z * inv);
+      const z1 = Math.floor(b.max.z * inv);
+      for (let cx = x0; cx <= x1; cx++) {
+        const base = (cx + 16384) * 32768;
+        for (let cz = z0; cz <= z1; cz++) {
+          const key = base + (cz + 16384);
+          let bucket = this.cells.get(key);
+          if (!bucket) {
+            bucket = [];
+            this.cells.set(key, bucket);
+          }
+          bucket.push(i);
+        }
+      }
+    }
+  }
+
+  queryAABB(minX, minZ, maxX, maxZ, out) {
+    out.length = 0;
+    const inv = this.invCell;
+    const x0 = Math.floor(minX * inv);
+    const x1 = Math.floor(maxX * inv);
+    const z0 = Math.floor(minZ * inv);
+    const z1 = Math.floor(maxZ * inv);
+    let stamp = ++this._stamp;
+    if (stamp >= 0x7ffffff0) {
+      this._stamps.fill(0);
+      this._stamp = 1;
+      stamp = 1;
+    }
+    const stamps = this._stamps;
+    const cols = this.colliders;
+    for (let cx = x0; cx <= x1; cx++) {
+      const base = (cx + 16384) * 32768;
+      for (let cz = z0; cz <= z1; cz++) {
+        const bucket = this.cells.get(base + (cz + 16384));
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const idx = bucket[k];
+          if (stamps[idx] === stamp) continue;
+          stamps[idx] = stamp;
+          out.push(cols[idx]);
+        }
+      }
+    }
+    return out;
+  }
+
+  queryPoint(x, z, out) {
+    out.length = 0;
+    const cx = Math.floor(x * this.invCell);
+    const cz = Math.floor(z * this.invCell);
+    const bucket = this.cells.get((cx + 16384) * 32768 + (cz + 16384));
+    if (!bucket) return out;
+    const cols = this.colliders;
+    for (let k = 0; k < bucket.length; k++) {
+      out.push(cols[bucket[k]]);
+    }
+    return out;
+  }
+}
+
+export function attachColliderGrid(colliders, cellSize = 12) {
+  if (!colliders) return null;
+  if (colliders._grid) colliders._grid.rebuild(colliders);
+  else colliders._grid = new ColliderGrid(colliders, cellSize);
+  return colliders._grid;
+}
+
+export function queryCollidersAABB(colliders, minX, minZ, maxX, maxZ, out) {
+  if (colliders && colliders._grid) {
+    return colliders._grid.queryAABB(minX, minZ, maxX, maxZ, out);
+  }
+  return colliders;
+}
+
 
 

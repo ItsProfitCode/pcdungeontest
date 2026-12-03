@@ -60,35 +60,35 @@ export class PCBuildStation {
     // Top meja putih bersih + trim hijau
     this._box(4.4, 0.16, 2.0, m.pure, 0, 0.96, 0);
     this._box(4.46, 0.06, 2.06, m.green, 0, 1.05, 0, this.root, false);
-    // Kaki meja
+    // Kaki meja (castShadow=false untuk komponen kecil — hemat ~96 draw call shadow map di 8 stasiun!)
     for (const sx of [-1.95, 1.95]) {
       for (const sz of [-0.75, 0.75]) {
-        this._box(0.22, 0.9, 0.22, m.dark, sx, 0.45, sz);
+        this._box(0.22, 0.9, 0.22, m.dark, sx, 0.45, sz, this.root, false);
       }
     }
     // Rak bawah & alas anti-statis
-    this._box(3.8, 0.08, 1.4, m.white, 0, 0.28, 0);
+    this._box(3.8, 0.08, 1.4, m.white, 0, 0.28, 0, this.root, false);
     this._box(3.6, 0.02, 1.5, m.dark, 0, 1.09, 0, this.root, false);
 
     // Motherboard dasar + heatsink VRM & slot PCIe
     const mbMat = new THREE.MeshStandardMaterial({ color: 0x162418, roughness: 0.65, metalness: 0.25 });
-    this._box(1.5, 0.07, 1.15, mbMat, 0, 1.14, 0);
-    this._box(0.18, 0.14, 0.72, m.metal, -0.58, 1.22, -0.15);
-    this._box(0.75, 0.06, 0.1, m.metal, 0, 1.19, 0.24);
+    this._box(1.5, 0.07, 1.15, mbMat, 0, 1.14, 0, this.root, false);
+    this._box(0.18, 0.14, 0.72, m.metal, -0.58, 1.22, -0.15, this.root, false);
+    this._box(0.75, 0.06, 0.1, m.metal, 0, 1.19, 0.24, this.root, false);
     this._box(1.42, 0.015, 0.04, m.green, 0, 1.18, -0.45, this.root, false);
     this._box(1.42, 0.015, 0.04, m.green, 0, 1.18, 0.45, this.root, false);
 
     // Pilar penjepit ekstraksi & lampu indikator atas meja
     const accentMat = new THREE.MeshStandardMaterial({ color: GEN_ACCENT[this.gen], emissive: GEN_ACCENT[this.gen], emissiveIntensity: 0.55 });
-    this._box(0.12, 2.1, 0.12, m.dark, -2.05, 2.05, -0.78);
-    this._box(0.12, 2.1, 0.12, m.dark, 2.05, 2.05, -0.78);
-    this._box(4.25, 0.14, 0.16, m.dark, 0, 3.1, -0.78);
+    this._box(0.12, 2.1, 0.12, m.dark, -2.05, 2.05, -0.78, this.root, false);
+    this._box(0.12, 2.1, 0.12, m.dark, 2.05, 2.05, -0.78, this.root, false);
+    this._box(4.25, 0.14, 0.16, m.dark, 0, 3.1, -0.78, this.root, false);
     this._box(3.9, 0.06, 0.18, accentMat, 0, 3.04, -0.78, this.root, false);
     this.leds.push(accentMat);
 
     // Monitor kecil diagnostik di sisi kiri meja
-    this._box(0.12, 0.45, 0.12, m.dark, -1.55, 1.3, -0.3);
-    this._box(0.85, 0.55, 0.07, m.dark, -1.55, 1.65, -0.3);
+    this._box(0.12, 0.45, 0.12, m.dark, -1.55, 1.3, -0.3, this.root, false);
+    this._box(0.85, 0.55, 0.07, m.dark, -1.55, 1.65, -0.3, this.root, false);
     this.miniLedMat = new THREE.MeshStandardMaterial({ color: 0x3a4a38, emissive: 0x112208, emissiveIntensity: 0.4 });
     this._box(0.76, 0.45, 0.02, this.miniLedMat, -1.55, 1.65, -0.25, this.root, false);
   }
@@ -154,7 +154,7 @@ export class PCBuildStation {
     this.leds.push(this.ramLedMat);
     for (let i = 0; i < 4; i++) {
       const x = -0.15 + i * 0.1;
-      this._box(0.04, 0.42, 0.48, this.ramBodyMat, x, 0, 0, ramGroup);
+      this._box(0.04, 0.42, 0.48, this.ramBodyMat, x, 0, 0, ramGroup, false);
       this._box(0.045, 0.05, 0.49, this.ramLedMat, x, 0.22, 0, ramGroup, false);
     }
     ramGroup.visible = false;
@@ -171,10 +171,10 @@ export class PCBuildStation {
     this.root.add(cpuGroup);
     this.cpuBlockMat = new THREE.MeshStandardMaterial({ color: 0xeef3ee, roughness: 0.28, metalness: 0.55 });
     this.cpuAccentMat = new THREE.MeshStandardMaterial({ color: 0x2f8cff, emissive: 0x2f8cff, emissiveIntensity: 0.65 });
-    const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.28, 36), this.cpuBlockMat);
-    pump.castShadow = true;
+    const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.28, 18), this.cpuBlockMat);
+    pump.castShadow = false;
     cpuGroup.add(pump);
-    const pumpRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.03, 14, 36), this.cpuAccentMat);
+    const pumpRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.03, 10, 20), this.cpuAccentMat);
     pumpRing.rotation.x = Math.PI / 2;
     pumpRing.position.y = 0.145;
     cpuGroup.add(pumpRing);
@@ -193,7 +193,7 @@ export class PCBuildStation {
     this.gpuBodyMat = new THREE.MeshStandardMaterial({ color: 0x1d2226, roughness: 0.35, metalness: 0.55 });
     this.gpuLedMat = new THREE.MeshStandardMaterial({ color: 0x76b900, emissive: 0x76b900, emissiveIntensity: 0.4 });
     this.leds.push(this.gpuLedMat);
-    this._box(1.18, 0.34, 0.28, this.gpuBodyMat, 0, 0, 0, gpuGroup);
+    this._box(1.18, 0.34, 0.28, this.gpuBodyMat, 0, 0, 0, gpuGroup, false);
     this._box(1.2, 0.06, 0.3, this.gpuLedMat, 0, 0.15, 0, gpuGroup, false);
     // 2 kipas GPU di depan
     for (const xOff of [-0.3, 0.3]) {
@@ -296,27 +296,31 @@ export class PCBuildStation {
   }
 
   update(dt, data, time) {
-    // Denyut hologram slot kosong
-    const hp = 0.25 + 0.25 * (Math.sin(time * 3.5) * 0.5 + 0.5);
-    for (const s of SLOTS) {
-      const h = this.holoMeshes[s];
-      if (h.visible) h.material.opacity = hp;
-    }
-
-    if (this.powered) {
-      const glow = 0.9 + 0.45 * Math.sin(time * 4);
-      for (const m of this.leds) m.emissiveIntensity = glow;
-      for (const f of this.fans) f.rotation.z += dt * 9;
-
-      // Partikel CUDA naik dari PC
-      const arr = this.particles.geometry.attributes.position.array;
-      for (let i = 0; i < arr.length; i += 3) {
-        arr[i + 1] += dt * 0.85;
-        if (arr[i + 1] > 3.1) arr[i + 1] = 1.25;
+    // Denyut hologram hanya jika belum semua slot terpasang
+    if (!this.powered) {
+      const hp = 0.25 + 0.25 * (Math.sin(time * 3.5) * 0.5 + 0.5);
+      for (let i = 0; i < SLOTS.length; i++) {
+        const h = this.holoMeshes[SLOTS[i]];
+        if (h.visible) h.material.opacity = hp;
       }
-      this.particles.geometry.attributes.position.needsUpdate = true;
-    } else {
-      for (const m of this.leds) m.emissiveIntensity = 0.15;
+      if (this._wasPowered !== false) {
+        this._wasPowered = false;
+        for (let i = 0; i < this.leds.length; i++) this.leds[i].emissiveIntensity = 0.15;
+      }
+      return;
     }
+
+    this._wasPowered = true;
+    const glow = 0.9 + 0.45 * Math.sin(time * 4);
+    for (let i = 0; i < this.leds.length; i++) this.leds[i].emissiveIntensity = glow;
+    for (let i = 0; i < this.fans.length; i++) this.fans[i].rotation.z += dt * 9;
+
+    // Partikel CUDA naik dari PC
+    const arr = this.particles.geometry.attributes.position.array;
+    for (let i = 1; i < arr.length; i += 3) {
+      arr[i] += dt * 0.85;
+      if (arr[i] > 3.1) arr[i] = 1.25;
+    }
+    this.particles.geometry.attributes.position.needsUpdate = true;
   }
 }

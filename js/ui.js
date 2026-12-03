@@ -72,6 +72,12 @@ export class UI {
     this.bubbleVisible = false;
     this.controlsReturn = null;
     this.fadeTimer = 0;
+    this._vw = Math.max(1, window.innerWidth);
+    this._vh = Math.max(1, window.innerHeight);
+    window.addEventListener('resize', () => {
+      this._vw = Math.max(1, window.innerWidth);
+      this._vh = Math.max(1, window.innerHeight);
+    }, { passive: true });
   }
 
   show(id) { this.el[id].classList.remove('hidden'); }
@@ -250,10 +256,6 @@ export class UI {
       el.textContent = text;
     }
     el.classList.remove('hidden');
-    // ulang animasi scale-in
-    el.style.animation = 'none';
-    void el.offsetWidth;
-    el.style.animation = '';
   }
 
   setObjective(text) {
@@ -273,9 +275,15 @@ export class UI {
   positionBubble(x, y, visible) {
     const el = this.el['dialog-bubble'];
     if (!this.bubbleVisible) return;
-    el.style.visibility = visible ? 'visible' : 'hidden';
-    el.style.left = Math.round(x) + 'px';
-    el.style.top = Math.round(y) + 'px';
+    const vis = visible ? 'visible' : 'hidden';
+    this._set('bubvis', vis, (v) => { el.style.visibility = v; });
+    if (!visible) return;
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    const key = (rx << 16) | (ry & 0xffff);
+    this._set('bubpos', key, () => {
+      el.style.transform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
+    });
   }
 
   fadeTo(opacity, ms = 400) {
@@ -404,9 +412,9 @@ export class UI {
     this._set('cross', s.crosshair, (v) => { this.el.crosshair.classList.toggle('hidden', !v); });
     if (s.crosshair) {
       const ch = this.el.crosshair;
-      const cx = Math.round((s.crosshairX ?? 0.5) * window.innerWidth);
-      const cy = Math.round((s.crosshairY ?? 0.5) * window.innerHeight);
-      this._set('chpos', `${cx},${cy}`, () => {
+      const cx = Math.round((s.crosshairX ?? 0.5) * this._vw);
+      const cy = Math.round((s.crosshairY ?? 0.5) * this._vh);
+      this._set('chpos', (cx << 16) | (cy & 0xffff), () => {
         ch.style.setProperty('--cx', cx + 'px');
         ch.style.setProperty('--cy', cy + 'px');
       });
@@ -486,6 +494,8 @@ export class UI {
   showBossBar(name) {
     this.boss = 1;
     this.bossLag = 1;
+    this.cache.bossw = '100.0';
+    this.cache.bosslag = '100.0';
     this.el['boss-name'].textContent = name;
     this.el['boss-fill'].style.width = '100%';
     this.el['boss-lag'].style.width = '100%';
@@ -496,8 +506,8 @@ export class UI {
     this.boss += (f - this.boss) * Math.min(1, dt * 12);
     if (f > this.bossLag) this.bossLag = f;
     else this.bossLag += (f - this.bossLag) * Math.min(1, dt * 2.5);
-    this.el['boss-fill'].style.width = (this.boss * 100).toFixed(1) + '%';
-    this.el['boss-lag'].style.width = (this.bossLag * 100).toFixed(1) + '%';
+    this._set('bossw', (this.boss * 100).toFixed(1), (v) => { this.el['boss-fill'].style.width = v + '%'; });
+    this._set('bosslag', (this.bossLag * 100).toFixed(1), (v) => { this.el['boss-lag'].style.width = v + '%'; });
   }
   hideBossBar() { this.hide('bossbar'); }
 

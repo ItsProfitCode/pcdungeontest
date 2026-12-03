@@ -1,6 +1,7 @@
-// dungeon.js — 4 Stage Dungeon bertema unik (3 ruang wave + 1 ruang boss), pintu terkunci, peti, loot magnet, dan mini-boss/Jensen.
+// dungeon.js — 6 Stage Dungeon bertema unik dengan ruangan 3D gothic stone (assets/dungeon_room.glb), pintu terkunci, peti, loot magnet, dan mini-boss/Jensen.
 import * as THREE from 'three';
-import { STAGES, RARITIES, generateEquipment, formatNum } from './items.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { STAGES, RARITIES, generateEquipment, formatNum, attachColliderGrid } from './items.js';
 import { canvasTexture, makeCanvas, makeLabelSprite, repoWallTexture, repoWallBumpTexture, addSurfaceGrain, makeBumpFromCanvas, brushedMetalTexture } from './world.js';
 import { disposeTree } from './player.js';
 import { JensenBoss } from './boss.js';
@@ -78,12 +79,18 @@ export class DungeonWorld {
     this.group = new THREE.Group();
     this.group.name = 'dungeon_' + stageId;
     this.colliders = [];
-    this.staticColliders = [];
+    this.baseColliders = [];
+    this.fallbackColliders = [];
+    this.staticColliders = this.baseColliders;
     this.doors = [];
     this.chests = [];
     this.drops = [];
     this.rooms = [];
     this.spinners = [];
+    this.torchLights = [];
+    this._roomLightRoom = -1;
+    this._dropGeo = new THREE.OctahedronGeometry(0.34, 1);
+    this._disposed = false;
     this.currentRoom = 0;
     this.highestRoom = 0;
     this.boss = null; // JensenBoss atau PooledEnemy mini-boss
@@ -97,9 +104,9 @@ export class DungeonWorld {
     this.lives = 3;
 
     this.bgColor = new THREE.Color(this.theme.bg);
-    this.fog = new THREE.Fog(this.theme.fog, 18, 68);
+    this.fog = new THREE.Fog(this.theme.fog, 22, 92);
 
-    this.spawn = new THREE.Vector3(0, 0, 8);
+    this.spawn = new THREE.Vector3(0, 0, 7.5);
     this.spawnYaw = Math.PI;
 
     this._buildMaterials();
@@ -134,29 +141,33 @@ export class DungeonWorld {
       green: new THREE.MeshStandardMaterial({ color: 0x76b900, emissive: 0x76b900, emissiveIntensity: 0.8 }),
       door: new THREE.MeshStandardMaterial({ color: 0xff2b2b, emissive: 0xcc1111, emissiveIntensity: 0.6, transparent: true, opacity: 0.8 }),
       dark: new THREE.MeshStandardMaterial({ map: darkMetal.map, bumpMap: darkMetal.bump, bumpScale: 0.04, roughness: 0.52, metalness: 0.48 }),
+      stoneDoor: new THREE.MeshStandardMaterial({ map: wallTex, bumpMap: wallBump, bumpScale: 0.14, color: new THREE.Color(0x5a5652).lerp(new THREE.Color(this.theme.light), 0.14), roughness: 0.86, metalness: 0.12 }),
+      corFloor: new THREE.MeshStandardMaterial({ map: floorPack.map, bumpMap: floorPack.bump, bumpScale: 0.1, color: 0x807a74, roughness: 0.78, metalness: 0.15 }),
+      subFloor: new THREE.MeshStandardMaterial({ color: 0x1a1c22, roughness: 0.96, metalness: 0.04 }),
       gold: new THREE.MeshStandardMaterial({ color: 0xffbf1a, bumpMap: darkMetal.bump, bumpScale: 0.025, emissive: 0xaa7700, emissiveIntensity: 0.4, roughness: 0.32, metalness: 0.65 })
     };
   }
 
   _buildLights() {
-    const hemi = new THREE.HemisphereLight(0xffffff, 0xcad6c8, 1.0);
+    const hemi = new THREE.HemisphereLight(0xf6f0e6, 0x3b3842, 0.95);
     this.group.add(hemi);
-    const dir = new THREE.DirectionalLight(0xffffff, 1.45);
-    dir.position.set(14, 30, 12);
+    const dir = new THREE.DirectionalLight(0xfff4e4, 1.35);
+    dir.position.set(14, 32, 12);
     this.group.add(dir);
   }
 
-  _box(w, h, d, mat, x, y, z, collide = false) {
+  _box(w, h, d, mat, x, y, z, collide = false, parent = this.group, isFallback = false) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
     m.receiveShadow = true;
-    this.group.add(m);
+    parent.add(m);
     if (collide) {
       const b = new THREE.Box3(
         new THREE.Vector3(x - w / 2, y - h / 2, z - d / 2),
         new THREE.Vector3(x + w / 2, y + h / 2, z + d / 2)
       );
-      this.staticColliders.push(b);
+      if (isFallback) this.fallbackColliders.push(b);
+      else this.baseColliders.push(b);
     }
     return m;
   }
@@ -171,51 +182,75 @@ export class DungeonWorld {
       { idx: 3, size: bossSize, cz: -78 - bossSize / 2 }
     ];
 
+    // Cangkang prosedural fallback — dilepas otomatis setelah model 3D assets/dungeon_room.glb dimuat
+    this.proceduralShell = new THREE.Group();
+    this.group.add(this.proceduralShell);
+    const shell = this.proceduralShell;
+
     const H = 6.5;
     for (const r of specs) {
       const half = r.size / 2;
-      // Lantai ruangan
+
+      // Alas batu gelap tipis di bawah ubin 3D agar tidak ada celah fog terlihat
+      const subFloor = new THREE.Mesh(new THREE.PlaneGeometry(r.size + 10, r.size + 10), m.subFloor);
+      subFloor.rotation.x = -Math.PI / 2;
+      subFloor.position.set(0, -0.14, r.cz);
+      this.group.add(subFloor);
+
+      // Lantai fallback ruangan (hanya tampil sebelum GLB selesai load)
       const floor = new THREE.Mesh(new THREE.PlaneGeometry(r.size, r.size), m.floor);
       floor.rotation.x = -Math.PI / 2;
       floor.position.set(0, 0, r.cz);
       floor.receiveShadow = true;
-      this.group.add(floor);
+      shell.add(floor);
 
-      // Dinding kiri & kanan
-      this._box(1, H, r.size, m.wall, -half - 0.5, H / 2, r.cz, true);
-      this._box(1, H, r.size, m.wall, half + 0.5, H / 2, r.cz, true);
-      this._box(0.15, 0.35, r.size, m.green, -half + 0.08, 0.4, r.cz);
-      this._box(0.15, 0.35, r.size, m.green, half - 0.08, 0.4, r.cz);
+      // Dinding kiri & kanan: collider tetap permanen, mesh kotak prosedural masuk shell fallback
+      this._box(1, H, r.size, m.wall, -half - 0.5, H / 2, r.cz, true, shell, false);
+      this._box(1, H, r.size, m.wall, half + 0.5, H / 2, r.cz, true, shell, false);
+      this._box(0.15, 0.35, r.size, m.green, -half + 0.08, 0.4, r.cz, false, shell);
+      this._box(0.15, 0.35, r.size, m.green, half - 0.08, 0.4, r.cz, false, shell);
 
-      // Dinding selatan (+Z): penuh di ruang 0, punya bukaan 6 m di ruang 1-3
+      // Dinding selatan (+Z): penuh di ruang 0 (terbuka ke sanctuary 3D), portal batu 6 m di ruang 1-3
       if (r.idx === 0) {
-        this._box(r.size + 2, H, 1, m.wall, 0, H / 2, r.cz + half + 0.5, true);
+        this._box(r.size + 2, H, 1, m.wall, 0, H / 2, r.cz + half + 0.5, true, shell, false);
       } else {
         const seg = (r.size - 6) / 2;
-        this._box(seg, H, 1, m.wall, -(3 + seg / 2), H / 2, r.cz + half + 0.5, true);
-        this._box(seg, H, 1, m.wall, (3 + seg / 2), H / 2, r.cz + half + 0.5, true);
+        this._box(seg, H, 1, m.stoneDoor, -(3 + seg / 2), H / 2, r.cz + half + 0.5, true, this.group, false);
+        this._box(seg, H, 1, m.stoneDoor, (3 + seg / 2), H / 2, r.cz + half + 0.5, true, this.group, false);
+        // Bingkai gerbang batu gothic di mulut koridor selatan
+        this._box(0.75, H + 0.4, 1.35, m.dark, -3.28, (H + 0.4) / 2, r.cz + half + 0.45);
+        this._box(0.75, H + 0.4, 1.35, m.dark, 3.28, (H + 0.4) / 2, r.cz + half + 0.45);
+        this._box(7.4, 0.9, 1.45, m.dark, 0, H + 0.05, r.cz + half + 0.45);
       }
 
-      // Dinding utara (-Z): penuh di ruang boss, punya bukaan 6 m + pintu terkunci di ruang 0-2
+      // Dinding utara (-Z): penuh di ruang boss (terbuka ke takhta 3D), portal batu 6 m + pintu terkunci di ruang 0-2
       if (r.idx === 3) {
-        this._box(r.size + 2, H, 1, m.wall, 0, H / 2, r.cz - half - 0.5, true);
+        this._box(r.size + 2, H, 1, m.wall, 0, H / 2, r.cz - half - 0.5, true, shell, false);
       } else {
         const seg = (r.size - 6) / 2;
-        this._box(seg, H, 1, m.wall, -(3 + seg / 2), H / 2, r.cz - half - 0.5, true);
-        this._box(seg, H, 1, m.wall, (3 + seg / 2), H / 2, r.cz - half - 0.5, true);
+        this._box(seg, H, 1, m.stoneDoor, -(3 + seg / 2), H / 2, r.cz - half - 0.5, true, this.group, false);
+        this._box(seg, H, 1, m.stoneDoor, (3 + seg / 2), H / 2, r.cz - half - 0.5, true, this.group, false);
+        // Bingkai gerbang batu gothic di mulut koridor utara
+        this._box(0.75, H + 0.4, 1.35, m.dark, -3.28, (H + 0.4) / 2, r.cz - half - 0.45);
+        this._box(0.75, H + 0.4, 1.35, m.dark, 3.28, (H + 0.4) / 2, r.cz - half - 0.45);
+        this._box(7.4, 0.9, 1.45, m.dark, 0, H + 0.05, r.cz - half - 0.45);
 
-        // Koridor 6x6 menuju ruangan berikut
+        // Koridor batu gelap 6x6 menuju ruangan berikut (dengan atap batu & lampu aksen)
         const corZ = r.cz - half - 3;
-        const corFloor = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), m.floor);
+        const corFloor = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), m.corFloor);
         corFloor.rotation.x = -Math.PI / 2;
-        corFloor.position.set(0, 0, corZ);
+        corFloor.position.set(0, -0.01, corZ);
+        corFloor.receiveShadow = true;
         this.group.add(corFloor);
-        this._box(1, H, 6, m.wall, -3.5, H / 2, corZ, true);
-        this._box(1, H, 6, m.wall, 3.5, H / 2, corZ, true);
+        this._box(1, H, 6, m.stoneDoor, -3.5, H / 2, corZ, true, this.group, false);
+        this._box(1, H, 6, m.stoneDoor, 3.5, H / 2, corZ, true, this.group, false);
+        this._box(8.0, 0.5, 6.2, m.stoneDoor, 0, H + 0.25, corZ, false, this.group, false);
+        this._box(0.18, 0.22, 4.2, m.accent, -2.92, 3.6, corZ, false, this.group, false);
+        this._box(0.18, 0.22, 4.2, m.accent, 2.92, 3.6, corZ, false, this.group, false);
 
-        // Pintu terkunci
+        // Pintu terkunci energi merah
         const doorZ = r.cz - half - 0.5;
-        const doorMesh = this._box(6, H - 0.5, 0.5, m.door, 0, (H - 0.5) / 2, doorZ, false);
+        const doorMesh = this._box(6, H - 0.5, 0.5, m.door, 0, (H - 0.5) / 2, doorZ, false, this.group, false);
         const doorBox = new THREE.Box3(
           new THREE.Vector3(-3, 0, doorZ - 0.4),
           new THREE.Vector3(3, H, doorZ + 0.4)
@@ -223,24 +258,23 @@ export class DungeonWorld {
         this.doors.push({ roomIdx: r.idx, mesh: doorMesh, box: doorBox, open: false });
       }
 
-      // Balok langit-langit & pilar rusuk dinding agar ruangan lebih detail
+      // Balok langit-langit & pilar dinding fallback (digantikan kubah 3D saat GLB selesai load)
       for (const side of [-1, 1]) {
         for (let zOff = -half + 4; zOff <= half - 4; zOff += 8) {
-          this._box(0.55, H, 0.7, m.dark, side * (half - 0.25), H / 2, r.cz + zOff);
-          this._box(0.6, 0.25, 0.74, m.green, side * (half - 0.25), 1.4, r.cz + zOff);
+          this._box(0.55, H, 0.7, m.dark, side * (half - 0.25), H / 2, r.cz + zOff, false, shell);
+          this._box(0.6, 0.25, 0.74, m.green, side * (half - 0.25), 1.4, r.cz + zOff, false, shell);
         }
       }
-      this._box(r.size, 0.4, 0.5, m.dark, 0, H - 0.3, r.cz);
-      // Lampu gantung tengah ruangan ala R.E.P.O.
-      this._box(2.0, 0.18, 0.6, m.dark, 0, H - 0.6, r.cz);
-      this._box(1.7, 0.08, 0.4, m.accent, 0, H - 0.72, r.cz);
+      this._box(r.size, 0.4, 0.5, m.dark, 0, H - 0.3, r.cz, false, shell);
+      this._box(2.0, 0.18, 0.6, m.dark, 0, H - 0.6, r.cz, false, shell);
+      this._box(1.7, 0.08, 0.4, m.accent, 0, H - 0.72, r.cz, false, shell);
 
       // Dekorasi tema tiap stage
       this._decorateRoom(r);
 
       // Peti loot acak di ruangan 0, 1, 2
       if (r.idx < 3 && (r.idx === 1 || Math.random() < 0.7)) {
-        const cx = (Math.random() < 0.5 ? -1 : 1) * (half - 3.5);
+        const cx = (Math.random() < 0.5 ? -1 : 1) * (half - 3.6);
         const cz = r.cz + (Math.random() - 0.5) * 8;
         this._buildChest(new THREE.Vector3(cx, 0, cz));
       }
@@ -250,33 +284,214 @@ export class DungeonWorld {
         size: r.size,
         half,
         cz: r.cz,
-        spawn: new THREE.Vector3(0, 0, r.cz + half - 3.5),
+        spawn: new THREE.Vector3(0, 0, r.idx === 0 ? 7.5 : r.cz + half - 3.5),
         started: false,
         cleared: false
       });
     }
 
     this._rebuildColliders();
+    this._loadDungeonRoomGLB(specs);
+  }
+
+  _makeOpenNaveClone(srcScene, zCut = 0.72) {
+    // Potong dinding belakang (> zCut) khusus untuk Ruangan 1 & 2 agar kedua pintu Utara-Selatan 100% terbuka!
+    const grp = new THREE.Group();
+    srcScene.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      const srcGeo = o.geometry;
+      const pos = srcGeo.attributes.position;
+      if (!pos) return;
+      const idx = srcGeo.index;
+      const triCount = idx ? idx.count / 3 : pos.count / 3;
+      const keptIndices = [];
+      let needsClamp = false;
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        const z0 = pos.getZ(i0), z1 = pos.getZ(i1), z2 = pos.getZ(i2);
+        const y0 = pos.getY(i0), y1 = pos.getY(i1), y2 = pos.getY(i2);
+        const maxZ = Math.max(z0, z1, z2);
+        const minZ = Math.min(z0, z1, z2);
+        const maxY = Math.max(y0, y1, y2);
+        if (maxZ <= zCut) {
+          keptIndices.push(i0, i1, i2);
+        } else if (maxY <= 0.045 && minZ < zCut - 0.04) {
+          // Pertahankan ubin lantai datar di ambang pintu lalu sejajarkan tepat di zCut
+          keptIndices.push(i0, i1, i2);
+          needsClamp = true;
+        }
+      }
+      if (keptIndices.length === 0) return;
+      const newGeo = srcGeo.clone();
+      newGeo.setIndex(keptIndices);
+      if (needsClamp) {
+        const np = newGeo.attributes.position;
+        for (let k = 0; k < keptIndices.length; k++) {
+          const vi = keptIndices[k];
+          if (np.getZ(vi) > zCut) np.setZ(vi, zCut);
+        }
+        np.needsUpdate = true;
+      }
+      const mesh = new THREE.Mesh(newGeo, o.material);
+      mesh.position.copy(o.position);
+      mesh.rotation.copy(o.rotation);
+      mesh.scale.copy(o.scale);
+      mesh.receiveShadow = true;
+      grp.add(mesh);
+    });
+    return grp;
+  }
+
+  _loadDungeonRoomGLB(specs) {
+    const loader = new GLTFLoader();
+    loader.load(
+      'assets/dungeon_room.glb',
+      (gltf) => {
+        if (this._disposed) {
+          disposeTree(gltf.scene);
+          return;
+        }
+
+        const tintColor = new THREE.Color(this.theme.light);
+        const seenMats = new Set();
+        gltf.scene.traverse((o) => {
+          if (!o.isMesh) return;
+          o.receiveShadow = true;
+          o.castShadow = false;
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const mt of mats) {
+            if (!mt || seenMats.has(mt)) continue;
+            seenMats.add(mt);
+            mt.side = THREE.DoubleSide;
+            if (mt.color) {
+              mt.color.lerp(tintColor, 0.16);
+            }
+            if (mt.roughness !== undefined) mt.roughness = 0.80;
+            if (mt.metalness !== undefined) mt.metalness = 0.10;
+            if (mt.alphaTest > 0 || mt.transparent) {
+              mt.alphaTest = 0.35;
+              mt.transparent = false;
+            }
+            mt.needsUpdate = true;
+          }
+        });
+
+        const glbGroup = new THREE.Group();
+        glbGroup.name = 'dungeon_rooms_3d';
+        const openNaveBase = this._makeOpenNaveClone(gltf.scene, 0.72);
+        const shroudMat = new THREE.MeshStandardMaterial({ color: 0x15171e, roughness: 0.96, metalness: 0.04, side: THREE.DoubleSide });
+
+        for (const r of specs) {
+          const half = r.size / 2;
+          // Skala persis: lorong antar pilar X=[-1.14..+1.14] sejajar collider ±half,
+          // ruang terbuka Z=[-3.00..+0.72] sejajar panjang ruangan, sanctuary Z=[+0.72..+2.55] membingkai belakang!
+          const sx = half / 1.14;
+          const targetH = r.idx === 3 ? (this.stageId === 6 ? 14.0 : 10.2) : 8.2;
+          const sy = targetH / 1.37;
+          const sz = r.size / 3.72;
+          const posY = -0.008 * sy - 0.01;
+
+          let roomModel;
+          let rotY = 0;
+          let posZ = 0;
+          if (r.idx === 0) {
+            roomModel = gltf.scene;
+            rotY = 0;
+            posZ = (r.cz - half) + 3.00 * sz;
+          } else if (r.idx === 1) {
+            roomModel = openNaveBase;
+            rotY = 0;
+            posZ = (r.cz - half) + 3.00 * sz;
+          } else if (r.idx === 2) {
+            roomModel = openNaveBase.clone(true);
+            rotY = Math.PI;
+            posZ = (r.cz + half) - 3.00 * sz;
+          } else {
+            roomModel = gltf.scene.clone(true);
+            rotY = Math.PI;
+            posZ = (r.cz + half) - 3.00 * sz;
+          }
+
+          roomModel.position.set(0, posY, posZ);
+          roomModel.rotation.set(0, rotY, 0);
+          roomModel.scale.set(sx, sy, sz);
+          glbGroup.add(roomModel);
+
+          // Selubung bayangan luar di belakang lengkungan samping agar nuansa ruang bawah tanah pekat
+          const sideX = 1.54 * sx;
+          const sideLen = r.size + (r.idx === 0 || r.idx === 3 ? 2.1 * sz : 4);
+          const sideZ = r.idx === 0 ? r.cz + 0.95 * sz : r.idx === 3 ? r.cz - 0.95 * sz : r.cz;
+          for (const sxSign of [-1, 1]) {
+            const sideWall = new THREE.Mesh(new THREE.PlaneGeometry(sideLen, targetH + 4), shroudMat);
+            sideWall.position.set(sxSign * sideX, (targetH + 2) / 2, sideZ);
+            sideWall.rotation.y = sxSign > 0 ? -Math.PI / 2 : Math.PI / 2;
+            glbGroup.add(sideWall);
+          }
+        }
+
+        // Gunakan 3 PointLight aktif yang berpindah mengikuti ruangan pemain (turun dari 9 PointLight -> hemat 67% PBR shader cost, ZERO shader recompile!)
+        const warmLight = new THREE.PointLight(0xffb970, 20, 38, 1.35);
+        const accentLight = new THREE.PointLight(this.theme.accent, 18, 40, 1.35);
+        const bossSpec = specs[3];
+        const bossH = this.stageId === 6 ? 14.0 : 10.2;
+        const throneLight = new THREE.PointLight(this.theme.light, 30, bossSpec.size * 1.55, 1.25);
+        throneLight.position.set(0, bossH * 0.68, bossSpec.cz - bossSpec.size * 0.5 - 4.0);
+        glbGroup.add(warmLight, accentLight, throneLight);
+        this.torchLights.push(
+          { light: warmLight, base: 20, role: 'warm' },
+          { light: accentLight, base: 18, role: 'accent' },
+          { light: throneLight, base: 30, role: 'throne' }
+        );
+        this._syncRoomLights(this.currentRoom);
+
+        this.group.add(glbGroup);
+
+        // Lepas cangkang prosedural fallback & collider fallback (pertahankan this.mats bersama)
+        if (this.proceduralShell) {
+          this.group.remove(this.proceduralShell);
+          const sharedMats = new Set(Object.values(this.mats));
+          this.proceduralShell.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material) {
+              const arr = Array.isArray(o.material) ? o.material : [o.material];
+              for (const mt of arr) {
+                if (mt && !sharedMats.has(mt)) mt.dispose();
+              }
+            }
+          });
+          this.proceduralShell = null;
+        }
+        this.fallbackColliders = [];
+        this._rebuildColliders();
+      },
+      undefined,
+      (err) => {
+        console.warn('[DungeonWorld] Gagal memuat assets/dungeon_room.glb, menggunakan ruangan fallback:', err);
+      }
+    );
   }
 
   _decorateRoom(r) {
     const m = this.mats;
     const half = r.size / 2;
+    const shell = this.proceduralShell || this.group;
     if (this.stageId === 1) {
-      // Balok RAM raksasa sebagai dekorasi dinding
+      // Balok RAM fallback (tergantikan oleh pilar gothic 3D saat GLB selesai dimuat)
       for (const side of [-1, 1]) {
-        this._box(0.5, 4.4, 3.6, m.dark, side * (half - 0.5), 2.6, r.cz - 4);
-        this._box(0.56, 0.3, 3.6, m.accent, side * (half - 0.5), 4.7, r.cz - 4);
-        this._box(0.56, 0.25, 3.4, m.gold, side * (half - 0.5), 0.5, r.cz - 4);
+        this._box(0.5, 4.4, 3.6, m.dark, side * (half - 0.5), 2.6, r.cz - 4, false, shell);
+        this._box(0.56, 0.3, 3.6, m.accent, side * (half - 0.5), 4.7, r.cz - 4, false, shell);
+        this._box(0.56, 0.25, 3.4, m.gold, side * (half - 0.5), 0.5, r.cz - 4, false, shell);
       }
     } else if (this.stageId === 2) {
-      // Konveyor & tiang industri oranye
+      // Konveyor & tiang industri fallback
       for (const side of [-1, 1]) {
-        this._box(1.4, 0.4, r.size - 6, m.dark, side * (half - 2.2), 0.2, r.cz, true);
-        this._box(1.45, 0.1, r.size - 6, m.accent, side * (half - 2.2), 0.45, r.cz);
+        this._box(1.4, 0.4, r.size - 6, m.dark, side * (half - 2.2), 0.2, r.cz, true, shell, true);
+        this._box(1.45, 0.1, r.size - 6, m.accent, side * (half - 2.2), 0.45, r.cz, false, shell);
       }
     } else if (this.stageId === 3) {
-      // Cryo Cooling Vault: stalagmit kristal es bercahaya & tabung nitrogen cair beku!
+      // Cryo Cooling Vault fallback
       const iceMat = new THREE.MeshStandardMaterial({ color: 0x7ef2ff, emissive: 0x0ea5e9, emissiveIntensity: 0.45, roughness: 0.12, metalness: 0.25, transparent: true, opacity: 0.84 });
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
@@ -284,51 +499,49 @@ export class DungeonWorld {
           const pz = r.cz + sz * (half - 2.6);
           const spire = new THREE.Mesh(new THREE.ConeGeometry(1.15, 5.4, 6), iceMat);
           spire.position.set(px, 2.7, pz);
-          this.group.add(spire);
-          this.staticColliders.push(new THREE.Box3(new THREE.Vector3(px - 1, 0, pz - 1), new THREE.Vector3(px + 1, 5.4, pz + 1)));
+          shell.add(spire);
+          this.fallbackColliders.push(new THREE.Box3(new THREE.Vector3(px - 1, 0, pz - 1), new THREE.Vector3(px + 1, 5.4, pz + 1)));
         }
-        // Tabung nitrogen cair di dinding kiri/kanan
         const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 4.6, 14), iceMat);
         tank.position.set(sx * (half - 1.1), 2.3, r.cz);
-        this.group.add(tank);
+        shell.add(tank);
       }
     } else if (this.stageId === 4) {
-      // CPU Core Fortress: heatsink raksasa di sudut & jalur magma menyala di pinggir ruangan
+      // CPU Core Fortress fallback
       const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff4512 });
       for (const sx of [-1, 1]) {
-        this._box(1.1, 0.08, r.size - 4, lavaMat, sx * (half - 1.0), 0.04, r.cz);
+        this._box(1.1, 0.08, r.size - 4, lavaMat, sx * (half - 1.0), 0.04, r.cz, false, shell);
         for (const sz of [-1, 1]) {
           const px = sx * (half - 2.4);
           const pz = r.cz + sz * (half - 2.4);
-          this._box(2.2, 4.5, 2.2, m.dark, px, 2.25, pz, true);
+          this._box(2.2, 4.5, 2.2, m.dark, px, 2.25, pz, true, shell, true);
           for (let f = 0; f < 4; f++) {
-            this._box(2.3, 0.14, 2.3, m.accent, px, 1.0 + f * 0.9, pz);
+            this._box(2.3, 0.14, 2.3, m.accent, px, 1.0 + f * 0.9, pz, false, shell);
           }
         }
       }
     } else if (this.stageId === 5) {
-      // Quantum Matrix: cincin kuantum emas-ungu berputar melayang & obelisk kristal!
+      // Quantum Matrix: cincin kuantum melayang tinggi di bawah kubah 3D
       const qRing = new THREE.Mesh(new THREE.TorusGeometry(3.6, 0.14, 10, 36), m.accent);
-      qRing.position.set(0, 4.6, r.cz);
+      qRing.position.set(0, 5.6, r.cz);
       this.group.add(qRing);
       this.spinners.push(qRing);
       const qRing2 = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.1, 8, 32), m.gold);
-      qRing2.position.set(0, 4.6, r.cz);
+      qRing2.position.set(0, 5.6, r.cz);
       this.group.add(qRing2);
       this.spinners.push(qRing2);
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           const px = sx * (half - 2.8);
           const pz = r.cz + sz * (half - 2.8);
-          this._box(1.3, 4.8, 1.3, m.dark, px, 2.4, pz, true);
+          this._box(1.3, 4.8, 1.3, m.dark, px, 2.4, pz, true, shell, true);
           const crys = new THREE.Mesh(new THREE.OctahedronGeometry(0.75, 0), m.gold);
           crys.position.set(px, 5.5, pz);
-          this.group.add(crys);
-          this.spinners.push(crys);
+          shell.add(crys);
         }
       }
     } else if (this.stageId === 6) {
-      // GPU Citadel: layar besar & logo teks "RTX" (hanya teks)
+      // GPU Citadel: papan neon "RTX" ikonik menggantung di atas gerbang / takhta Jensen
       const rtxTex = canvasTexture(makeCanvas(512, 256, (g, w, h) => {
         g.fillStyle = '#071209'; g.fillRect(0, 0, w, h);
         g.strokeStyle = '#76b900'; g.lineWidth = 14; g.strokeRect(7, 7, w - 14, h - 14);
@@ -338,14 +551,14 @@ export class DungeonWorld {
       }));
       const mat = new THREE.MeshBasicMaterial({ map: rtxTex });
       const sign = new THREE.Mesh(new THREE.PlaneGeometry(8, 4), mat);
-      sign.position.set(0, 4.2, r.cz - half + 0.15);
+      sign.position.set(0, r.idx === 3 ? 8.2 : 5.4, r.cz - half + 0.35);
       this.group.add(sign);
       if (r.idx === 3) {
-        // Pilar neon di arena 50x50 m
+        // Pilar neon fallback arena 50x50 m
         for (const sx of [-14, 14]) {
           for (const sz of [-14, 14]) {
-            this._box(2.2, 6.2, 2.2, m.dark, sx, 3.1, r.cz + sz, true);
-            this._box(2.3, 0.35, 2.3, m.green, sx, 5.8, r.cz + sz);
+            this._box(2.2, 6.2, 2.2, m.dark, sx, 3.1, r.cz + sz, true, shell, true);
+            this._box(2.3, 0.35, 2.3, m.green, sx, 5.8, r.cz + sz, false, shell);
           }
         }
       }
@@ -388,11 +601,29 @@ export class DungeonWorld {
     this.group.add(this.ambParticles);
   }
 
+  _syncRoomLights(roomIdx) {
+    if (this._roomLightRoom === roomIdx || this.torchLights.length < 2) return;
+    const room = this.rooms[roomIdx];
+    if (!room) return;
+    this._roomLightRoom = roomIdx;
+    const half = room.half;
+    const h = roomIdx === 3 ? (this.stageId === 6 ? 14.0 : 10.2) : 8.2;
+    const wl = this.torchLights[0];
+    const al = this.torchLights[1];
+    wl.base = roomIdx === 3 ? 26 : 18;
+    wl.light.distance = room.size * 1.45;
+    wl.light.position.set(-half * 0.42, h * 0.62, room.cz + half * 0.25);
+    al.base = roomIdx === 3 ? 28 : 16;
+    al.light.distance = room.size * 1.5;
+    al.light.position.set(half * 0.42, h * 0.62, room.cz - half * 0.25);
+  }
+
   _rebuildColliders() {
-    this.colliders = this.staticColliders.slice();
+    this.colliders = this.baseColliders.concat(this.fallbackColliders);
     for (const d of this.doors) {
       if (!d.open) this.colliders.push(d.box);
     }
+    attachColliderGrid(this.colliders, 12);
   }
 
   _startRoom(idx) {
@@ -523,7 +754,8 @@ export class DungeonWorld {
       : kind === 'consumable' ? (payload.kind === 'repair' ? 0xe53935 : 0x76b900)
       : (RARITIES[payload.item.rarity] ? RARITIES[payload.item.rarity].color : 0x76b900);
     const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.65, roughness: 0.22, metalness: 0.45 });
-    const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 2), mat);
+    const mesh = new THREE.Mesh(this._dropGeo, mat);
+    mesh.userData.sharedDropGeo = true;
     mesh.position.set(pos.x + (Math.random() - 0.5) * 1.4, 0.55, pos.z + (Math.random() - 0.5) * 1.4);
     this.group.add(mesh);
     this.drops.push({ kind, payload, mesh, mat, baseY: 0.55, t: Math.random() * 6 });
@@ -603,18 +835,15 @@ export class DungeonWorld {
     const p2 = (this.game.coop && this.game.coop.active && this.game.player2) ? this.game.player2 : null;
     const pp = p1.pos;
 
-    // Deteksi masuk ruangan baru (cek P1 maupun P2 di Co-Op; bawa rekan agar tidak terkunci di luar)
-    const activePlayers = p2 ? [p1, p2] : [p1];
-    for (const r of this.rooms) {
+    // Deteksi masuk ruangan baru (tanpa alokasi array tiap frame; geser 3 PointLight ke ruangan aktif)
+    for (let ri = 0; ri < this.rooms.length; ri++) {
+      const r = this.rooms[ri];
       let triggeredBy = null;
-      for (const pl of activePlayers) {
-        if (Math.abs(pl.pos.x) <= r.half && Math.abs(pl.pos.z - r.cz) <= r.half) {
-          triggeredBy = pl;
-          break;
-        }
-      }
+      if (Math.abs(pp.x) <= r.half && Math.abs(pp.z - r.cz) <= r.half) triggeredBy = p1;
+      else if (p2 && Math.abs(p2.pos.x) <= r.half && Math.abs(p2.pos.z - r.cz) <= r.half) triggeredBy = p2;
       if (triggeredBy) {
         this.currentRoom = r.idx;
+        this._syncRoomLights(r.idx);
         if (!r.started) {
           this._startRoom(r.idx);
           if (p2) {
@@ -637,23 +866,31 @@ export class DungeonWorld {
       this.game.ui.updateBossBar(dt, this.boss.hp / this.boss.maxHp);
     }
 
-    // Update drop berputar & magnet ke pemain terdekat (P1 atau P2 saat Co-Op)
+    // Update drop berputar & magnet ke pemain terdekat (jarak kuadrat tanpa Math.hypot berulang!)
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];
       d.t += dt;
       d.mesh.rotation.y += dt * 2.8;
       d.mesh.position.y = d.baseY + Math.sin(d.t * 4) * 0.14;
       let targetPos = pp;
-      let dist = p1.isDefeated ? Infinity : Math.hypot(pp.x - d.mesh.position.x, pp.z - d.mesh.position.z);
+      let d2Best = Infinity;
+      if (!p1.isDefeated) {
+        const dx1 = pp.x - d.mesh.position.x;
+        const dz1 = pp.z - d.mesh.position.z;
+        d2Best = dx1 * dx1 + dz1 * dz1;
+      }
       if (p2 && !p2.isDefeated) {
-        const d2 = Math.hypot(p2.pos.x - d.mesh.position.x, p2.pos.z - d.mesh.position.z);
-        if (d2 < dist) { dist = d2; targetPos = p2.pos; }
+        const dx2 = p2.pos.x - d.mesh.position.x;
+        const dz2 = p2.pos.z - d.mesh.position.z;
+        const d2 = dx2 * dx2 + dz2 * dz2;
+        if (d2 < d2Best) { d2Best = d2; targetPos = p2.pos; }
       }
-      if (dist < 4.5) {
-        d.mesh.position.x += (targetPos.x - d.mesh.position.x) * Math.min(1, dt * 8);
-        d.mesh.position.z += (targetPos.z - d.mesh.position.z) * Math.min(1, dt * 8);
+      if (d2Best < 20.25) { // 4.5^2
+        const pull = Math.min(1, dt * 8);
+        d.mesh.position.x += (targetPos.x - d.mesh.position.x) * pull;
+        d.mesh.position.z += (targetPos.z - d.mesh.position.z) * pull;
       }
-      if (dist < 1.25) {
+      if (d2Best < 1.5625) { // 1.25^2
         if (d.kind === 'scrap') {
           this.game.data.scrap += d.payload.amount;
           this.runScrap += d.payload.amount;
@@ -668,7 +905,6 @@ export class DungeonWorld {
           this._collectEquipment(d.payload.item);
         }
         this.group.remove(d.mesh);
-        d.mesh.geometry.dispose();
         d.mat.dispose();
         this.drops.splice(i, 1);
       }
@@ -689,9 +925,15 @@ export class DungeonWorld {
       this.spinners[i].rotation.y += dt * (i % 2 === 0 ? 1.1 : -1.5);
       this.spinners[i].rotation.x += dt * 0.45;
     }
+
+    for (let i = 0; i < this.torchLights.length; i++) {
+      const tl = this.torchLights[i];
+      tl.light.intensity = tl.base * (0.92 + Math.sin(this.time * 6.5 + i * 2.3) * 0.08);
+    }
   }
 
   dispose(scene) {
+    this._disposed = true;
     if (this.jensen) {
       this.jensen.dispose();
       this.jensen = null;
@@ -700,6 +942,10 @@ export class DungeonWorld {
     this.game.ui.hideBossBar();
     if (this.group.parent) this.group.parent.remove(this.group);
     disposeTree(this.group);
+    if (this._dropGeo) {
+      this._dropGeo.dispose();
+      this._dropGeo = null;
+    }
     if (scene && scene.fog === this.fog) scene.fog = null;
   }
 }

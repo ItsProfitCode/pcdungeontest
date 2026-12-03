@@ -1,6 +1,6 @@
 // enemies.js — sistem musuh & mini-boss dengan object pooling, AI deteksi 14 m, telegraf 0.4 dtk, health bar 3D.
 import * as THREE from 'three';
-import { GEN_MULT } from './items.js';
+import { GEN_MULT, queryCollidersAABB } from './items.js';
 
 export const ENEMY_TYPES = {
   // Stage 1: Memory Lane
@@ -365,6 +365,11 @@ export class EnemyManager {
     this.group.name = 'enemies';
     game.scene.add(this.group);
     this.pool = [];
+    this._activeList = [];
+    this._colBuf = [];
+    this._tmpOrigin = new THREE.Vector3();
+    this._tmpTarget = new THREE.Vector3();
+    this._tmpDir = new THREE.Vector3();
     for (let i = 0; i < POOL_SIZE; i++) {
       this.pool.push(new PooledEnemy(this.group));
     }
@@ -382,7 +387,12 @@ export class EnemyManager {
   }
 
   getActive() {
-    return this.pool.filter((e) => e.alive);
+    // Reuse array buffer (ZERO Array allocation per frame!)
+    this._activeList.length = 0;
+    for (let i = 0; i < this.pool.length; i++) {
+      if (this.pool[i].alive) this._activeList.push(this.pool[i]);
+    }
+    return this._activeList;
   }
 
   countAliveInRoom(roomIdx) {
@@ -472,19 +482,22 @@ export class EnemyManager {
         e.pos.x += e.vel.x * dt;
         e.pos.z += e.vel.z * dt;
 
-        // Kolisi dinding sederhana
-        for (let c = 0; c < colliders.length; c++) {
-          const b = colliders[c];
+        // Kolisi dinding via Spatial Hash Grid O(1)
+        const er = e.radius;
+        const er2 = er * er;
+        const nearCols = queryCollidersAABB(colliders, e.pos.x - er - 0.5, e.pos.z - er - 0.5, e.pos.x + er + 0.5, e.pos.z + er + 0.5, this._colBuf);
+        for (let c = 0; c < nearCols.length; c++) {
+          const b = nearCols[c];
           if (b.max.y < 0.5) continue;
           const cx = Math.max(b.min.x, Math.min(e.pos.x, b.max.x));
           const cz = Math.max(b.min.z, Math.min(e.pos.z, b.max.z));
           const ox = e.pos.x - cx;
           const oz = e.pos.z - cz;
           const d2 = ox * ox + oz * oz;
-          if (d2 < e.radius * e.radius && d2 > 1e-6) {
+          if (d2 < er2 && d2 > 1e-6) {
             const d = Math.sqrt(d2);
-            e.pos.x += (ox / d) * (e.radius - d);
-            e.pos.z += (oz / d) * (e.radius - d);
+            e.pos.x += (ox / d) * (er - d);
+            e.pos.z += (oz / d) * (er - d);
           }
         }
 
@@ -545,12 +558,12 @@ export class EnemyManager {
 
     if (e.cfg.ranged) {
       this.game.audio.enemyShoot();
-      const origin = e.pos.clone().add(new THREE.Vector3(0, e.cfg.flying ? 1.5 : 1.25, 0));
-      const target = tp.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
-      const dir = target.sub(origin).normalize();
+      this._tmpOrigin.set(e.pos.x, e.pos.y + (e.cfg.flying ? 1.5 : 1.25), e.pos.z);
+      this._tmpTarget.set(tp.pos.x, tp.pos.y + 1.0, tp.pos.z);
+      this._tmpDir.copy(this._tmpTarget).sub(this._tmpOrigin).normalize();
       combat.spawnProjectile({
-        pos: origin,
-        dir,
+        pos: this._tmpOrigin,
+        dir: this._tmpDir,
         speed: e.cfg.miniBoss ? 22 : 17,
         damage: e.dmg,
         fromPlayer: false,

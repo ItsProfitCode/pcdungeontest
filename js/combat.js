@@ -1,10 +1,15 @@
 // combat.js — sistem combat 5 role (termasuk lempar rantai Blades of Chaos), object pooling, Virus Zone, dan damage number.
 import * as THREE from 'three';
-import { ROLES, computeStats, isFreeAimRole } from './items.js';
+import { ROLES, computeStats, isFreeAimRole, queryCollidersAABB } from './items.js';
 import { createChaosBladeMesh, disposeTree } from './player.js';
 
 const MAX_PARTICLES = 180;
 const MAX_PROJECTILES = 90;
+const MAX_BEAMS = 64;
+const MAX_SHOCKWAVES = 24;
+const MAX_SLASHES = 12;
+const MAX_EXPLOSIONS = 48;
+const MAX_DMG_NUMS = 36;
 
 export class CombatSys {
   constructor(game) {
@@ -25,15 +30,27 @@ export class CombatSys {
     this.dashDir = new THREE.Vector3();
 
     this.zones = []; // Virus Zone aktif
-    this.beams = []; // efek garis tembakan / tebasan sementara
-    this.explosions = []; // bola api, kilat, & awan asap ledakan 3D detail
     this.expSphereGeo = new THREE.SphereGeometry(1, 14, 10);
-    this.dmgNums = [];
     this.dmgLayer = document.getElementById('damage-layer');
 
+    // Scratch vectors & buffers (ZERO per-frame Vector3 / Ray / Array allocations di combat hot-loop!)
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
+    this._tmpC = new THREE.Vector3();
+    this._tmpD = new THREE.Vector3();
+    this._tmpE = new THREE.Vector3();
+    this._tmpF = new THREE.Vector3();
     this._tmpProj = new THREE.Vector3();
+    this._tmpQuat = new THREE.Quaternion();
+    this._tmpEuler = new THREE.Euler();
+    this._tmpScale = new THREE.Vector3();
+    this._tmpMat = new THREE.Matrix4();
+    this._zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+    this._tmpColor = new THREE.Color();
+    this._tmpRay = new THREE.Ray();
+    this._colBuf = [];
+    this._lightningPts = Array.from({ length: 7 }, () => new THREE.Vector3());
+
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
     this._hitPt = new THREE.Vector3();
@@ -57,6 +74,8 @@ export class CombatSys {
 
     this._initParticlePool();
     this._initProjectilePool();
+    this._initVfxPools();
+    this._initDamagePool();
     this._initChaosPool();
   }
 
@@ -98,23 +117,128 @@ export class CombatSys {
   }
 
   _initParticlePool() {
+    // 1 SINGLE InstancedMesh draw call untuk hingga 180 partikel aktif (turun dari 180 draw call + 180 material!)
     this.pGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+    this.pMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.pInst = new THREE.InstancedMesh(this.pGeo, this.pMat, MAX_PARTICLES);
+    this.pInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.pInst.frustumCulled = false;
+    this.pInst.visible = false;
+    this.group.add(this.pInst);
+
     this.particles = [];
+    this.activeParticleCount = 0;
+    this._pCursor = 0;
     for (let i = 0; i < MAX_PARTICLES; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x76b900, transparent: true, opacity: 1 });
-      const mesh = new THREE.Mesh(this.pGeo, mat);
-      mesh.visible = false;
-      this.group.add(mesh);
+      this.pInst.setMatrixAt(i, this._zeroMat);
+      this.pInst.setColorAt(i, this._tmpColor.setHex(0x76b900));
       this.particles.push({
+        idx: i,
         active: false,
-        mesh,
-        mat,
+        pos: new THREE.Vector3(),
         vel: new THREE.Vector3(),
         rot: new THREE.Vector3(),
+        ang: new THREE.Vector3(),
         life: 0,
         maxLife: 0.5,
         gravity: 12,
         scale: 1
+      });
+    }
+    this.pInst.instanceMatrix.needsUpdate = true;
+    if (this.pInst.instanceColor) {
+      this.pInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      this.pInst.instanceColor.needsUpdate = true;
+    }
+  }
+
+  _initVfxPools() {
+    // Pool Beam / Petir (shared unit cylinder, ZERO geometry/material alloc selama combat!)
+    this.beamGeo = new THREE.CylinderGeometry(1, 1, 1, 8);
+    this.beamGeo.rotateX(Math.PI / 2);
+    this.beamPool = [];
+    this._beamCursor = 0;
+    for (let i = 0; i < MAX_BEAMS; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x76b900, transparent: true, opacity: 0.9, depthWrite: false });
+      const mesh = new THREE.Mesh(this.beamGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.beamPool.push({ active: false, mesh, mat, life: 0, maxLife: 0.16 });
+    }
+
+    // Pool Shockwave (shared unit ring)
+    this.shockGeo = new THREE.RingGeometry(0.2, 1.0, 28);
+    this.shockGeo.rotateX(-Math.PI / 2);
+    this.shockPool = [];
+    this._shockCursor = 0;
+    for (let i = 0; i < MAX_SHOCKWAVES; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xf2a516, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
+      const mesh = new THREE.Mesh(this.shockGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.shockPool.push({ active: false, mesh, mat, life: 0, maxLife: 0.25, baseScale: 1 });
+    }
+
+    // Pool Slash Arc (shared unit additive arc)
+    this.slashGeo = new THREE.RingGeometry(0.58, 1.0, 20, 1, -Math.PI * 0.42, Math.PI * 0.84);
+    this.slashPool = [];
+    this._slashCursor = 0;
+    for (let i = 0; i < MAX_SLASHES; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff5a18,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(this.slashGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.slashPool.push({ active: false, mesh, mat, life: 0, maxLife: 0.2, baseScale: 1 });
+    }
+
+    // Pool Bola Api & Asap Ledakan (24 additive + 24 normal — ZERO MeshBasicMaterial alloc/dispose saat RPG meledak!)
+    this.expPool = [];
+    for (let i = 0; i < MAX_EXPLOSIONS; i++) {
+      const additive = i < (MAX_EXPLOSIONS >> 1);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff5212,
+        transparent: true,
+        opacity: additive ? 0.95 : 0.78,
+        blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(this.expSphereGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.expPool.push({ active: false, additive, mesh, mat, t: 0, dur: 0.5, startR: 1, endR: 2, riseY: 1, baseOp: mat.opacity });
+    }
+  }
+
+  _initDamagePool() {
+    // Pool 36 elemen DOM damage number — ZERO createElement/appendChild/removeChild saat hit bertubi-tubi!
+    this.dmgPool = [];
+    this._dmgCursor = 0;
+    if (!this.dmgLayer) return;
+    this.dmgLayer.innerHTML = '';
+    for (let i = 0; i < MAX_DMG_NUMS; i++) {
+      const el = document.createElement('div');
+      el.className = 'dmg-num normal';
+      el.style.visibility = 'hidden';
+      el.style.willChange = 'transform, opacity';
+      this.dmgLayer.appendChild(el);
+      this.dmgPool.push({
+        active: false,
+        visible: false,
+        el,
+        pos: new THREE.Vector3(),
+        life: 0,
+        maxLife: 0.85
       });
     }
   }
@@ -176,8 +300,23 @@ export class CombatSys {
   }
 
   clearAll() {
-    for (const p of this.particles) { p.active = false; p.mesh.visible = false; }
-    for (const pr of this.projectiles) { pr.active = false; pr.mesh.visible = false; pr.hitSet.clear(); }
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      if (p.active) {
+        p.active = false;
+        this.pInst.setMatrixAt(i, this._zeroMat);
+      }
+    }
+    this.activeParticleCount = 0;
+    this.pInst.visible = false;
+    this.pInst.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const pr = this.projectiles[i];
+      pr.active = false;
+      pr.mesh.visible = false;
+      pr.hitSet.clear();
+    }
     for (const ct of this.chaosThrows) {
       ct.active = false;
       ct.blade.visible = false;
@@ -194,30 +333,45 @@ export class CombatSys {
       z.mesh.material.dispose();
     }
     this.zones.length = 0;
-    for (const b of this.beams) {
-      this.group.remove(b.mesh);
-      b.mesh.geometry.dispose();
-      b.mesh.material.dispose();
+    for (let i = 0; i < this.beamPool.length; i++) {
+      this.beamPool[i].active = false;
+      this.beamPool[i].mesh.visible = false;
     }
-    this.beams.length = 0;
-    for (const ex of this.explosions) {
-      this.group.remove(ex.mesh);
-      ex.mat.dispose();
+    for (let i = 0; i < this.shockPool.length; i++) {
+      this.shockPool[i].active = false;
+      this.shockPool[i].mesh.visible = false;
     }
-    this.explosions.length = 0;
-    if (this.dmgLayer) this.dmgLayer.innerHTML = '';
-    this.dmgNums.length = 0;
+    for (let i = 0; i < this.slashPool.length; i++) {
+      this.slashPool[i].active = false;
+      this.slashPool[i].mesh.visible = false;
+    }
+    for (let i = 0; i < this.expPool.length; i++) {
+      this.expPool[i].active = false;
+      this.expPool[i].mesh.visible = false;
+    }
+    for (let i = 0; i < this.dmgPool.length; i++) {
+      const d = this.dmgPool[i];
+      d.active = false;
+      if (d.visible) {
+        d.visible = false;
+        d.el.style.visibility = 'hidden';
+      }
+    }
   }
 
-  // ---------- Object Pooled Particles ----------
+  // ---------- Object Pooled Particles (1 InstancedMesh Draw Call!) ----------
   spawnBurst(pos, color = 0x76b900, count = 12, speed = 6, scale = 1, gravity = 14) {
     let spawned = 0;
-    for (let i = 0; i < this.particles.length && spawned < count; i++) {
-      const p = this.particles[i];
+    const len = this.particles.length;
+    this._tmpColor.setHex(color);
+    for (let k = 0; k < len && spawned < count; k++) {
+      const idx = (this._pCursor + k) % len;
+      const p = this.particles[idx];
       if (p.active) continue;
       p.active = true;
-      p.mesh.visible = true;
-      p.mesh.position.set(
+      this.activeParticleCount++;
+      this._pCursor = (idx + 1) % len;
+      p.pos.set(
         pos.x + (Math.random() - 0.5) * 0.4,
         pos.y + (Math.random() - 0.5) * 0.4,
         pos.z + (Math.random() - 0.5) * 0.4
@@ -228,14 +382,22 @@ export class CombatSys {
         (Math.random() - 0.5) * speed * 2
       );
       p.rot.set(Math.random() * 8, Math.random() * 8, Math.random() * 8);
+      p.ang.set(0, 0, 0);
       p.life = 0;
       p.maxLife = 0.35 + Math.random() * 0.4;
       p.gravity = gravity;
       p.scale = scale * (0.6 + Math.random() * 0.7);
-      p.mesh.scale.setScalar(p.scale);
-      p.mat.color.setHex(color);
-      p.mat.opacity = 1;
+      this._tmpScale.setScalar(p.scale);
+      this._tmpQuat.identity();
+      this._tmpMat.compose(p.pos, this._tmpQuat, this._tmpScale);
+      this.pInst.setMatrixAt(idx, this._tmpMat);
+      this.pInst.setColorAt(idx, this._tmpColor);
       spawned++;
+    }
+    if (spawned > 0) {
+      this.pInst.visible = true;
+      this.pInst.instanceMatrix.needsUpdate = true;
+      if (this.pInst.instanceColor) this.pInst.instanceColor.needsUpdate = true;
     }
   }
 
@@ -272,42 +434,72 @@ export class CombatSys {
   }
 
   spawnBeam(from, to, color = 0x76b900, radius = 0.08, dur = 0.16) {
+    const lenPool = this.beamPool.length;
+    let slot = null;
+    for (let k = 0; k < lenPool; k++) {
+      const idx = (this._beamCursor + k) % lenPool;
+      if (!this.beamPool[idx].active) {
+        slot = this.beamPool[idx];
+        this._beamCursor = (idx + 1) % lenPool;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = this.beamPool[this._beamCursor];
+      this._beamCursor = (this._beamCursor + 1) % lenPool;
+    }
     const dir = this._tmpA.copy(to).sub(from);
     const len = Math.max(0.1, dir.length());
-    const geo = new THREE.CylinderGeometry(radius, radius, len, 8);
-    geo.rotateX(Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(from).addScaledVector(dir, 0.5);
-    mesh.lookAt(to);
-    this.group.add(mesh);
-    this.beams.push({ mesh, mat, life: dur, maxLife: dur });
+    slot.active = true;
+    slot.life = dur;
+    slot.maxLife = dur;
+    slot.mat.color.setHex(color);
+    slot.mat.opacity = 0.9;
+    slot.mesh.position.copy(from).addScaledVector(dir, 0.5);
+    slot.mesh.lookAt(to);
+    slot.mesh.scale.set(radius, radius, len);
+    slot.mesh.visible = true;
   }
 
   spawnShockwave(pos, radius, color = 0xf2a516, dur = 0.25) {
-    const geo = new THREE.RingGeometry(radius * 0.2, radius, 28);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(pos.x, pos.y + 0.08, pos.z);
-    this.group.add(mesh);
-    this.beams.push({ mesh, mat, life: dur, maxLife: dur, expand: true });
+    const lenPool = this.shockPool.length;
+    let slot = null;
+    for (let k = 0; k < lenPool; k++) {
+      const idx = (this._shockCursor + k) % lenPool;
+      if (!this.shockPool[idx].active) {
+        slot = this.shockPool[idx];
+        this._shockCursor = (idx + 1) % lenPool;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = this.shockPool[this._shockCursor];
+      this._shockCursor = (this._shockCursor + 1) % lenPool;
+    }
+    slot.active = true;
+    slot.life = dur;
+    slot.maxLife = dur;
+    slot.baseScale = radius;
+    slot.mat.color.setHex(color);
+    slot.mat.opacity = 0.85;
+    slot.mesh.position.set(pos.x, pos.y + 0.08, pos.z);
+    slot.mesh.scale.setScalar(radius);
+    slot.mesh.visible = true;
   }
 
-  // Sambaran petir zig-zag 3D realistis dari Mjolnir langsung ke arah musuh!
+  // Sambaran petir zig-zag 3D realistis (ZERO Vector3 & ZERO geometry alloc!)
   spawnJaggedLightning(from, to, color = 0x6ef2ff, thickness = 0.12, dur = 0.22) {
     const segs = 6;
-    const pts = [];
+    const pts = this._lightningPts;
     for (let i = 0; i <= segs; i++) {
       const f = i / segs;
-      const p = new THREE.Vector3().lerpVectors(from, to, f);
+      const p = pts[i].lerpVectors(from, to, f);
       if (i > 0 && i < segs) {
         const spread = 0.55 * Math.sin(f * Math.PI);
         p.x += (Math.random() - 0.5) * spread * 2;
         p.y += (Math.random() - 0.5) * spread * 1.4;
         p.z += (Math.random() - 0.5) * spread * 2;
       }
-      pts.push(p);
     }
     for (let i = 0; i < segs; i++) {
       this.spawnBeam(pts[i], pts[i + 1], color, thickness, dur);
@@ -315,47 +507,72 @@ export class CombatSys {
     }
   }
 
-  // Efek tebasan sabit RPG bercahaya 3D saat klik kiri Sword!
+  // Efek tebasan sabit RPG bercahaya 3D pooled
   spawnSlashArc(origin, dir, tilt = 0.3, radius = 2.6, color = 0xff5a18, dur = 0.2) {
-    const geo = new THREE.RingGeometry(radius * 0.58, radius, 20, 1, -Math.PI * 0.42, Math.PI * 0.84);
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(origin).addScaledVector(dir, 1.35);
-    mesh.lookAt(origin.clone().addScaledVector(dir, 10));
-    mesh.rotateX(Math.PI / 2);
-    mesh.rotateY(tilt);
-    this.group.add(mesh);
-    this.beams.push({ mesh, mat, life: dur, maxLife: dur, expand: true });
+    const lenPool = this.slashPool.length;
+    let slot = null;
+    for (let k = 0; k < lenPool; k++) {
+      const idx = (this._slashCursor + k) % lenPool;
+      if (!this.slashPool[idx].active) {
+        slot = this.slashPool[idx];
+        this._slashCursor = (idx + 1) % lenPool;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = this.slashPool[this._slashCursor];
+      this._slashCursor = (this._slashCursor + 1) % lenPool;
+    }
+    slot.active = true;
+    slot.life = dur;
+    slot.maxLife = dur;
+    slot.baseScale = radius;
+    slot.mat.color.setHex(color);
+    slot.mat.opacity = 0.92;
+    slot.mesh.position.copy(origin).addScaledVector(dir, 1.35);
+    slot.mesh.lookAt(this._tmpC.copy(origin).addScaledVector(dir, 10));
+    slot.mesh.rotateX(Math.PI / 2);
+    slot.mesh.rotateY(tilt);
+    slot.mesh.scale.setScalar(radius);
+    slot.mesh.visible = true;
   }
 
-  // Ledakan 3D multi-lapisan detail (kilat inti + bola api + kepulan asap + cincin kejut + serpihan api)
+  // Ledakan 3D multi-lapisan detail pooled (ZERO MeshBasicMaterial alloc/dispose!)
   spawnDetailedExplosion(pos, radius, baseDmg, targets, isNuke = false) {
-    const p = pos.clone();
-    p.y = Math.max(0.25, p.y);
+    const px = pos.x;
+    const py = Math.max(0.25, pos.y);
+    const pz = pos.z;
+    const p = this._tmpF.set(px, py, pz);
     this.game.audio.explosion();
     this.game.camRig.shake(isNuke ? 0.95 : 0.55);
     this.game.input.rumble(isNuke ? 420 : 210, isNuke ? 0.9 : 0.45, isNuke ? 1.0 : 0.78);
 
+    const half = MAX_EXPLOSIONS >> 1;
     const addSphere = (color, startR, endR, dur, riseY, additive = false, offX = 0, offY = 0, offZ = 0) => {
-      const mat = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: additive ? 0.95 : 0.78,
-        blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-        depthWrite: false
-      });
-      const mesh = new THREE.Mesh(this.expSphereGeo, mat);
-      mesh.position.set(p.x + offX, p.y + offY, p.z + offZ);
-      mesh.scale.setScalar(startR);
-      this.group.add(mesh);
-      this.explosions.push({ mesh, mat, t: 0, dur, startR, endR, riseY, baseOp: mat.opacity });
+      const startIdx = additive ? 0 : half;
+      const endIdx = additive ? half : MAX_EXPLOSIONS;
+      let slot = null;
+      let oldest = null;
+      let maxAge = -1;
+      for (let i = startIdx; i < endIdx; i++) {
+        const s = this.expPool[i];
+        if (!s.active) { slot = s; break; }
+        const age = s.t / s.dur;
+        if (age > maxAge) { maxAge = age; oldest = s; }
+      }
+      if (!slot) slot = oldest;
+      slot.active = true;
+      slot.t = 0;
+      slot.dur = dur;
+      slot.startR = startR;
+      slot.endR = endR;
+      slot.riseY = riseY;
+      slot.baseOp = additive ? 0.95 : 0.78;
+      slot.mat.color.setHex(color);
+      slot.mat.opacity = slot.baseOp;
+      slot.mesh.position.set(px + offX, py + offY, pz + offZ);
+      slot.mesh.scale.setScalar(startR);
+      slot.mesh.visible = true;
     };
 
     // 1. Kilat inti putih-kuning menyilaukan
@@ -394,37 +611,51 @@ export class CombatSys {
 
     // 5. Damage splash area ke semua musuh dalam radius ledakan
     if (baseDmg > 0 && targets) {
-      for (const t of targets) {
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
         if (!t.alive) continue;
-        const dx = t.pos.x - p.x;
-        const dz = t.pos.z - p.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > radius + (t.radius || 0.6)) continue;
+        const dx = t.pos.x - px;
+        const dz = t.pos.z - pz;
+        const maxR = radius + (t.radius || 0.6);
+        const d2 = dx * dx + dz * dz;
+        if (d2 > maxR * maxR) continue;
+        const dist = Math.sqrt(d2);
         const falloff = Math.max(0.55, 1 - (dist / (radius + 1)) * 0.45);
         const dmg = Math.max(1, Math.round(baseDmg * falloff));
-        const dir = dist > 0.05 ? new THREE.Vector3(dx / dist, 0, dz / dist) : new THREE.Vector3(0, 0, 1);
+        const dir = dist > 0.05 ? this._tmpE.set(dx / dist, 0, dz / dist) : this._tmpE.set(0, 0, 1);
         this.damageTarget(t, dmg, isNuke || dist < radius * 0.35, isNuke ? 'crit' : 'normal', dir, isNuke ? 2.2 : 1.5);
       }
     }
   }
 
-  // ---------- Damage Numbers ----------
+  // ---------- Damage Numbers (DOM Object Pool — ZERO createElement/removeChild!) ----------
   spawnDamageNumber(worldPos, text, type = 'normal') {
-    if (!this.dmgLayer) return;
-    const el = document.createElement('div');
-    el.className = 'dmg-num ' + type;
-    el.textContent = text;
-    this.dmgLayer.appendChild(el);
-    this.dmgNums.push({
-      el,
-      pos: worldPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.6, 1.4, (Math.random() - 0.5) * 0.6)),
-      life: 0,
-      maxLife: 0.85
-    });
-    if (this.dmgNums.length > 35) {
-      const old = this.dmgNums.shift();
-      if (old.el.parentNode) old.el.parentNode.removeChild(old.el);
+    const len = this.dmgPool.length;
+    if (len === 0) return;
+    let slot = null;
+    for (let k = 0; k < len; k++) {
+      const idx = (this._dmgCursor + k) % len;
+      if (!this.dmgPool[idx].active) {
+        slot = this.dmgPool[idx];
+        this._dmgCursor = (idx + 1) % len;
+        break;
+      }
     }
+    if (!slot) {
+      slot = this.dmgPool[this._dmgCursor];
+      this._dmgCursor = (this._dmgCursor + 1) % len;
+    }
+    slot.active = true;
+    slot.life = 0;
+    slot.maxLife = 0.85;
+    slot.pos.set(
+      worldPos.x + (Math.random() - 0.5) * 0.6,
+      worldPos.y + 1.4,
+      worldPos.z + (Math.random() - 0.5) * 0.6
+    );
+    const cls = 'dmg-num ' + type;
+    if (slot.el.className !== cls) slot.el.className = cls;
+    slot.el.textContent = text;
   }
 
   // ---------- Hitung titik 3D dunia tepat di bawah Crosshair bergerak ----------
@@ -469,10 +700,20 @@ export class CombatSys {
       }
     }
 
-    // 2. Dinding / halangan (jika tidak mengunci musuh yang lebih dekat)
+    // 2. Dinding / halangan (gunakan Spatial Hash Grid sepanjang koridor ray agar tidak scan semua box!)
     if (!lockedEnemy && colliders && colliders.length > 0) {
-      for (let i = 0; i < colliders.length; i++) {
-        if (ray.intersectBox(colliders[i], this._hitPt)) {
+      const endX = ray.origin.x + ray.direction.x * bestDist;
+      const endZ = ray.origin.z + ray.direction.z * bestDist;
+      const nearCols = queryCollidersAABB(
+        colliders,
+        Math.min(ray.origin.x, endX) - 1,
+        Math.min(ray.origin.z, endZ) - 1,
+        Math.max(ray.origin.x, endX) + 1,
+        Math.max(ray.origin.z, endZ) + 1,
+        this._colBuf
+      );
+      for (let i = 0; i < nearCols.length; i++) {
+        if (ray.intersectBox(nearCols[i], this._hitPt)) {
           const d = ray.origin.distanceTo(this._hitPt);
           if (d > minWorldDist && d < bestDist) {
             bestDist = d;
@@ -1600,7 +1841,8 @@ export class CombatSys {
     const actual = target.takeDamage(dmg, knockDir, knockForce, this.game.player.pos);
     if (actual <= 0) return;
     this.game.audio.hit(crit);
-    this.spawnBurst(target.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), crit ? 0xffbf1a : 0x8fe000, crit ? 10 : 6, 5, 0.65);
+    this._tmpD.set(target.pos.x, target.pos.y + 1.1, target.pos.z);
+    this.spawnBurst(this._tmpD, crit ? 0xffbf1a : 0x8fe000, crit ? 10 : 6, 5, 0.65);
     const label = type === 'backstab' ? `${actual} BACKSTAB!` : (crit ? `${actual}!` : `${actual}`);
     this.spawnDamageNumber(target.pos, label, type);
   }
@@ -1671,8 +1913,10 @@ export class CombatSys {
       this.dashT -= dt;
       player.vel.x = this.dashDir.x * 32;
       player.vel.z = this.dashDir.z * 32;
+      // Shadow Dash trail (tanpa alokasi Vector3)
       if (Math.random() < 0.6) {
-        this.spawnBurst(player.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xe8384f, 1, 1.5, 0.5, 1);
+        this._tmpD.set(player.pos.x, player.pos.y + 0.9, player.pos.z);
+        this.spawnBurst(this._tmpD, 0xe8384f, 1, 1.5, 0.5, 1);
       }
     }
 
@@ -1730,7 +1974,7 @@ export class CombatSys {
         }
         if (best) {
           const speed = pr.vel.length();
-          this._tmpA.copy(best.pos).add(new THREE.Vector3(0, (best.height || 1.5) * 0.55, 0)).sub(pr.pos).normalize();
+          this._tmpA.set(best.pos.x, best.pos.y + (best.height || 1.5) * 0.55, best.pos.z).sub(pr.pos).normalize();
           pr.vel.normalize().lerp(this._tmpA, Math.min(1, dt * 4.5)).normalize().multiplyScalar(speed);
         }
       }
@@ -1744,10 +1988,13 @@ export class CombatSys {
         this.spawnBurst(pr.pos, Math.random() < 0.45 ? 0xff7a12 : 0x555555, 1, 1.4, pr.isNuke ? 0.9 : 0.55, 1);
       }
 
-      // Cek tabrakan dinding atau lantai
+      // Cek tabrakan dinding via Spatial Hash Grid O(1)
       let wallHit = false;
-      for (let c = 0; c < colliders.length; c++) {
-        if (colliders[c].containsPoint(pr.pos)) { wallHit = true; break; }
+      const pCols = colliders && colliders._grid
+        ? colliders._grid.queryPoint(pr.pos.x, pr.pos.z, this._colBuf)
+        : colliders;
+      for (let c = 0; c < pCols.length; c++) {
+        if (pCols[c].containsPoint(pr.pos)) { wallHit = true; break; }
       }
       if (wallHit || pr.pos.y < 0.14) {
         if (pr.explosiveRadius > 0) {
@@ -1810,91 +2057,145 @@ export class CombatSys {
       }
     }
 
-    // Update Particles
-    for (let i = 0; i < this.particles.length; i++) {
-      const p = this.particles[i];
-      if (!p.active) continue;
-      p.life += dt;
-      if (p.life >= p.maxLife) { p.active = false; p.mesh.visible = false; continue; }
-      p.vel.y -= p.gravity * dt;
-      p.mesh.position.addScaledVector(p.vel, dt);
-      if (p.mesh.position.y < 0.08) {
-        p.mesh.position.y = 0.08;
-        p.vel.y *= -0.4;
-        p.vel.x *= 0.7;
-        p.vel.z *= 0.7;
+    // Update Particles (InstancedMesh tunggal — skip total bila tidak ada partikel aktif!)
+    if (this.activeParticleCount > 0) {
+      let dirty = false;
+      for (let i = 0; i < this.particles.length; i++) {
+        const p = this.particles[i];
+        if (!p.active) continue;
+        dirty = true;
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          p.active = false;
+          this.activeParticleCount--;
+          this.pInst.setMatrixAt(i, this._zeroMat);
+          continue;
+        }
+        p.vel.y -= p.gravity * dt;
+        p.pos.addScaledVector(p.vel, dt);
+        if (p.pos.y < 0.08) {
+          p.pos.y = 0.08;
+          p.vel.y *= -0.4;
+          p.vel.x *= 0.7;
+          p.vel.z *= 0.7;
+        }
+        p.ang.x += p.rot.x * dt;
+        p.ang.y += p.rot.y * dt;
+        const frac = 1 - p.life / p.maxLife;
+        this._tmpEuler.set(p.ang.x, p.ang.y, 0);
+        this._tmpQuat.setFromEuler(this._tmpEuler);
+        this._tmpScale.setScalar(p.scale * frac);
+        this._tmpMat.compose(p.pos, this._tmpQuat, this._tmpScale);
+        this.pInst.setMatrixAt(i, this._tmpMat);
       }
-      p.mesh.rotation.x += p.rot.x * dt;
-      p.mesh.rotation.y += p.rot.y * dt;
-      const frac = 1 - p.life / p.maxLife;
-      p.mesh.scale.setScalar(p.scale * frac);
-      p.mat.opacity = frac;
+      if (dirty) this.pInst.instanceMatrix.needsUpdate = true;
+      if (this.activeParticleCount <= 0) {
+        this.activeParticleCount = 0;
+        this.pInst.visible = false;
+      }
     }
 
     // Update Lemparan Rantai Blades of Chaos
     this._updateChaosThrows(dt, targets, colliders);
 
-    // Update Ledakan 3D Detail (bola api & awan asap mengembang)
-    for (let i = this.explosions.length - 1; i >= 0; i--) {
-      const ex = this.explosions[i];
+    // Update Ledakan 3D Detail (Pooled)
+    for (let i = 0; i < this.expPool.length; i++) {
+      const ex = this.expPool[i];
+      if (!ex.active) continue;
       ex.t += dt;
       if (ex.t >= ex.dur) {
-        this.group.remove(ex.mesh);
-        ex.mat.dispose();
-        this.explosions.splice(i, 1);
+        ex.active = false;
+        ex.mesh.visible = false;
       } else {
         const f = ex.t / ex.dur;
-        const ease = 1 - Math.pow(1 - f, 3);
+        const inv = 1 - f;
+        const ease = 1 - inv * inv * inv;
         ex.mesh.scale.setScalar(ex.startR + (ex.endR - ex.startR) * ease);
         ex.mesh.position.y += ex.riseY * dt * (1 - f * 0.5);
-        ex.mat.opacity = ex.baseOp * Math.max(0, 1 - Math.pow(f, 1.5));
+        ex.mat.opacity = ex.baseOp * Math.max(0, 1 - f * Math.sqrt(f));
       }
     }
 
-    // Update Beams / Shockwaves
-    for (let i = this.beams.length - 1; i >= 0; i--) {
-      const b = this.beams[i];
+    // Update Pooled Beams, Shockwaves, & Slash Arcs
+    for (let i = 0; i < this.beamPool.length; i++) {
+      const b = this.beamPool[i];
+      if (!b.active) continue;
       b.life -= dt;
       if (b.life <= 0) {
-        this.group.remove(b.mesh);
-        b.mesh.geometry.dispose();
-        b.mesh.material.dispose();
-        this.beams.splice(i, 1);
+        b.active = false;
+        b.mesh.visible = false;
       } else {
-        const f = b.life / b.maxLife;
-        b.mat.opacity = f * 0.9;
-        if (b.expand) b.mesh.scale.setScalar(1 + (1 - f) * 0.45);
+        b.mat.opacity = (b.life / b.maxLife) * 0.9;
+      }
+    }
+    for (let i = 0; i < this.shockPool.length; i++) {
+      const sw = this.shockPool[i];
+      if (!sw.active) continue;
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        sw.active = false;
+        sw.mesh.visible = false;
+      } else {
+        const f = sw.life / sw.maxLife;
+        sw.mat.opacity = f * 0.85;
+        sw.mesh.scale.setScalar(sw.baseScale * (1 + (1 - f) * 0.45));
+      }
+    }
+    for (let i = 0; i < this.slashPool.length; i++) {
+      const sl = this.slashPool[i];
+      if (!sl.active) continue;
+      sl.life -= dt;
+      if (sl.life <= 0) {
+        sl.active = false;
+        sl.mesh.visible = false;
+      } else {
+        const f = sl.life / sl.maxLife;
+        sl.mat.opacity = f * 0.92;
+        sl.mesh.scale.setScalar(sl.baseScale * (1 + (1 - f) * 0.45));
       }
     }
 
-    // Update Floating Damage Numbers
-    const W = window.innerWidth;
-    const H = window.innerHeight;
-    for (let i = this.dmgNums.length - 1; i >= 0; i--) {
-      const d = this.dmgNums[i];
+    // Update Floating Damage Numbers (Pooled DOM + GPU translate3d + cached viewport!)
+    const W = this.game._lastW || window.innerWidth;
+    const H = this.game._lastH || window.innerHeight;
+    const isCoop = !!(this.game.coop && this.game.coop.active && this.game.camera2);
+    const p2 = isCoop ? this.game.player2 : null;
+    for (let i = 0; i < this.dmgPool.length; i++) {
+      const d = this.dmgPool[i];
+      if (!d.active) continue;
       d.life += dt;
       d.pos.y += dt * 1.45;
       if (d.life >= d.maxLife) {
-        if (d.el.parentNode) d.el.parentNode.removeChild(d.el);
-        this.dmgNums.splice(i, 1);
+        d.active = false;
+        if (d.visible) {
+          d.visible = false;
+          d.el.style.visibility = 'hidden';
+        }
         continue;
       }
-      const isCoop = !!(this.game.coop && this.game.coop.active && this.game.camera2);
       let useP2Cam = false;
-      if (isCoop && this.game.player2) {
-        useP2Cam = d.pos.distanceToSquared(this.game.player2.pos) < d.pos.distanceToSquared(this.game.player.pos);
+      if (p2) {
+        useP2Cam = d.pos.distanceToSquared(p2.pos) < d.pos.distanceToSquared(player.pos);
       }
       this._tmpProj.copy(d.pos).project(useP2Cam ? this.game.camera2 : this.game.camera);
       if (this._tmpProj.z > 1 || Math.abs(this._tmpProj.x) > 1.05) {
-        d.el.style.display = 'none';
+        if (d.visible) {
+          d.visible = false;
+          d.el.style.visibility = 'hidden';
+        }
       } else {
-        d.el.style.display = 'block';
+        if (!d.visible) {
+          d.visible = true;
+          d.el.style.visibility = 'visible';
+        }
+        const halfW = W * 0.5;
         const sx = isCoop
-          ? (useP2Cam ? W * 0.5 + (this._tmpProj.x * 0.5 + 0.5) * (W * 0.5) : (this._tmpProj.x * 0.5 + 0.5) * (W * 0.5))
+          ? (useP2Cam ? halfW + (this._tmpProj.x * 0.5 + 0.5) * halfW : (this._tmpProj.x * 0.5 + 0.5) * halfW)
           : (this._tmpProj.x * 0.5 + 0.5) * W;
         const sy = (-this._tmpProj.y * 0.5 + 0.5) * H;
-        d.el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
-        d.el.style.opacity = String(Math.max(0, 1 - Math.pow(d.life / d.maxLife, 2)));
+        const lf = d.life / d.maxLife;
+        d.el.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0) translate(-50%, -50%)`;
+        d.el.style.opacity = String(Math.max(0, 1 - lf * lf));
       }
     }
   }
@@ -1903,10 +2204,11 @@ export class CombatSys {
     const player = this.game.player;
     const handPos = this._tmpA;
     const bladePos = this._tmpB;
-    const linkPos = new THREE.Vector3();
-    const nextPos = new THREE.Vector3();
+    const linkPos = this._tmpC;
+    const nextPos = this._tmpD;
 
-    for (const ct of this.chaosThrows) {
+    for (let ci = 0; ci < this.chaosThrows.length; ci++) {
+      const ct = this.chaosThrows[ci];
       if (!ct.active) continue;
       ct.t += dt;
       const u = Math.min(1, ct.t / ct.dur);
@@ -1921,12 +2223,17 @@ export class CombatSys {
           .addScaledVector(ct.rightVec, sideSweep);
         bladePos.y = Math.max(0.45, bladePos.y);
 
-        // Cek dinding agar pedang memantul kembali bila menghantam tembok
-        for (let c = 0; c < colliders.length; c++) {
-          if (colliders[c].containsPoint(bladePos) && u < 0.5) {
-            ct.t = ct.dur * (1 - u);
-            this.spawnBurst(bladePos, 0xff5a18, 6, 4, 0.55);
-            break;
+        // Cek dinding via Spatial Hash Grid O(1)
+        if (u < 0.5) {
+          const bCols = colliders && colliders._grid
+            ? colliders._grid.queryPoint(bladePos.x, bladePos.z, this._colBuf)
+            : colliders;
+          for (let c = 0; c < bCols.length; c++) {
+            if (bCols[c].containsPoint(bladePos)) {
+              ct.t = ct.dur * (1 - u);
+              this.spawnBurst(bladePos, 0xff5a18, 6, 4, 0.55);
+              break;
+            }
           }
         }
         ct.blade.position.copy(bladePos);
@@ -1966,7 +2273,8 @@ export class CombatSys {
 
       // Deteksi hit pada semua musuh di jalur bilah terbang
       const hitRad = ct.mode === 'cyclone' ? 1.85 : 1.5;
-      for (const target of targets) {
+      for (let ti = 0; ti < targets.length; ti++) {
+        const target = targets[ti];
         if (!target.alive || ct.hitSet.has(target)) continue;
         const dx = bladePos.x - target.pos.x;
         const dz = bladePos.z - target.pos.z;
@@ -1974,8 +2282,8 @@ export class CombatSys {
         if (dx * dx + dz * dz <= rr * rr) {
           ct.hitSet.add(target);
           const dir = ct.mode === 'cyclone'
-            ? new THREE.Vector3(player.pos.x - target.pos.x, 0, player.pos.z - target.pos.z).normalize()
-            : ct.dir.clone().setY(0).normalize();
+            ? this._tmpE.set(player.pos.x - target.pos.x, 0, player.pos.z - target.pos.z).normalize()
+            : this._tmpE.set(ct.dir.x, 0, ct.dir.z).normalize();
           this.damageTarget(target, ct.damage, ct.crit, ct.crit ? 'crit' : 'normal', dir, 1.35);
           this.spawnBurst(bladePos, 0xff4518, 14, 7.5, 0.85, 6);
           this.spawnBurst(bladePos, 0xffd23f, 8, 6.5, 0.65, 5);
@@ -1999,14 +2307,23 @@ export class CombatSys {
   dispose() {
     this.clearAll();
     this.pGeo.dispose();
+    this.pMat.dispose();
     this.expSphereGeo.dispose();
-    for (const p of this.particles) p.mat.dispose();
+    this.beamGeo.dispose();
+    this.shockGeo.dispose();
+    this.slashGeo.dispose();
+    for (const b of this.beamPool) b.mat.dispose();
+    for (const sw of this.shockPool) sw.mat.dispose();
+    for (const sl of this.slashPool) sl.mat.dispose();
+    for (const ex of this.expPool) ex.mat.dispose();
     this.projGeo.dispose();
     for (const pr of this.projectiles) pr.mat.dispose();
     this.chainLinkGeo.dispose();
     this.chainIronMat.dispose();
     this.chainFireMat.dispose();
     for (const ct of this.chaosThrows) disposeTree(ct.blade);
+    if (this.dmgLayer) this.dmgLayer.innerHTML = '';
+    this.dmgPool.length = 0;
     this.scene.remove(this.group);
   }
 }

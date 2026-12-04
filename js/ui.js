@@ -836,4 +836,128 @@ export class UI {
     };
     btn.addEventListener('click', click);
   }
+
+  // ===================== NAVIGASI UI CONTROLLER (XBOX / PLAYSTATION) =====================
+  clearGamepadFocus() {
+    if (this._gpFocusEl) {
+      this._gpFocusEl.classList.remove('gp-focus');
+      this._gpFocusEl = null;
+    }
+  }
+
+  updateGamepadUI(input, dt) {
+    if (!input || input.activeDevice === 'kbm' || !input.gpConnected) {
+      this.clearGamepadFocus();
+      return;
+    }
+    const order = [
+      'ending-modal', 'coop-modal', 'newsave-modal', 'load-modal',
+      'controls-panel', 'skin-modal', 'armory-modal', 'inv-modal',
+      'gen-modal', 'stageclear', 'gameover', 'pause', 'menu'
+    ];
+    let root = null;
+    for (let i = 0; i < order.length; i++) {
+      const el = this.el[order[i]];
+      if (el && !el.classList.contains('hidden')) { root = el; break; }
+    }
+    if (!root) {
+      this.clearGamepadFocus();
+      return;
+    }
+
+    // Kumpulkan semua elemen interaktif yang terlihat di modal/menu aktif
+    const raw = root.querySelectorAll('button, input[type="range"], select, .tab-btn');
+    const items = [];
+    for (let i = 0; i < raw.length; i++) {
+      const it = raw[i];
+      if (it.disabled || it.classList.contains('hidden')) continue;
+      if (it.offsetParent === null) continue;
+      items.push(it);
+    }
+    if (!items.length) {
+      this.clearGamepadFocus();
+      return;
+    }
+
+    let idx = items.indexOf(this._gpFocusEl);
+    if (idx < 0) {
+      idx = 0;
+      this.clearGamepadFocus();
+      this._gpFocusEl = items[0];
+      this._gpFocusEl.classList.add('gp-focus');
+    }
+
+    // Scroll konten modal secara halus dengan Right Stick Y
+    if (Math.abs(input.gpLookY) > 0.18) {
+      const scroller = root.querySelector('.modal-body, .skin-grid, .inv-list, .armory-grid, .controls-body, .panel') || root;
+      if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+        scroller.scrollTop += input.gpLookY * 460 * dt;
+      }
+    }
+
+    // Pindah Tab dengan LB / RB bila modal punya tab
+    if (input.wasPressed('GamepadLB') || input.wasPressed('GamepadRB')) {
+      const tabs = Array.from(root.querySelectorAll('.tab-btn, [data-tab]')).filter((t) => !t.disabled && t.offsetParent !== null);
+      if (tabs.length > 1) {
+        let curT = tabs.findIndex((t) => t.classList.contains('active'));
+        if (curT < 0) curT = 0;
+        const dir = input.wasPressed('GamepadRB') ? 1 : -1;
+        const nextTab = tabs[(curT + dir + tabs.length) % tabs.length];
+        nextTab.click();
+        if (input.rumble) input.rumble(30, 0.14, 0.22);
+        return;
+      }
+    }
+
+    // Navigasi fokus dengan D-Pad atau Left Stick (dengan repeat cooldown)
+    if (this._gpNavCd === undefined) this._gpNavCd = 0;
+    if (this._gpNavCd > 0) this._gpNavCd = Math.max(0, this._gpNavCd - dt);
+
+    let step = 0;
+    let horiz = 0;
+    if (input.wasPressed('GamepadDown')) step = 1;
+    else if (input.wasPressed('GamepadUp')) step = -1;
+    else if (input.wasPressed('GamepadRight')) { step = 1; horiz = 1; }
+    else if (input.wasPressed('GamepadLeft')) { step = -1; horiz = -1; }
+    else if (this._gpNavCd <= 0) {
+      if (input.gpMoveY > 0.55) { step = 1; this._gpNavCd = 0.19; }
+      else if (input.gpMoveY < -0.55) { step = -1; this._gpNavCd = 0.19; }
+      else if (input.gpMoveX > 0.55) { step = 1; horiz = 1; this._gpNavCd = 0.19; }
+      else if (input.gpMoveX < -0.55) { step = -1; horiz = -1; this._gpNavCd = 0.19; }
+    }
+
+    // Jika fokus berada pada slider volume/sensitivitas, kiri/kanan langsung ubah nilainya!
+    const curEl = items[idx];
+    if (horiz !== 0 && curEl && curEl.tagName === 'INPUT' && curEl.type === 'range') {
+      const min = parseFloat(curEl.min || '0');
+      const max = parseFloat(curEl.max || '100');
+      const stp = parseFloat(curEl.step || '1') || (max - min) / 20;
+      const nextVal = Math.max(min, Math.min(max, parseFloat(curEl.value || '0') + horiz * stp * 2));
+      curEl.value = String(nextVal);
+      curEl.dispatchEvent(new Event('input', { bubbles: true }));
+      curEl.dispatchEvent(new Event('change', { bubbles: true }));
+      if (input.rumble) input.rumble(20, 0.1, 0.15);
+      step = 0;
+    }
+
+    if (step !== 0) {
+      idx = (idx + step + items.length) % items.length;
+      this.clearGamepadFocus();
+      this._gpFocusEl = items[idx];
+      this._gpFocusEl.classList.add('gp-focus');
+      if (this._gpFocusEl.scrollIntoView) {
+        this._gpFocusEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+      if (input.rumble) input.rumble(22, 0.08, 0.12);
+    }
+
+    // Tombol A / Cross atau X / Square = klik tombol terfokus!
+    if (input.wasPressed('GamepadA') || input.wasPressed('GamepadX')) {
+      const target = this._gpFocusEl;
+      if (target && !target.disabled && target.offsetParent !== null) {
+        target.click();
+        if (input.rumble) input.rumble(40, 0.18, 0.28);
+      }
+    }
+  }
 }

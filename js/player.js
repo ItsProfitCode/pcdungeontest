@@ -200,18 +200,31 @@ export class Input {
 
     let anyInput = Math.hypot(lx, ly) > 0.2 || Math.hypot(rx, ry) > 0.2;
     const mapEdge = [
-      [0, 'Space'],    // A / Cross = Lompat
-      [1, 'GamepadB'], // B / Circle = Kembali / Tutup Modal
-      [2, 'KeyR'],     // X / Square = Reload
-      [3, 'KeyE'],     // Y / Triangle = Interaksi
-      [4, 'KeyQ'],     // LB / L1 = Skill 1
-      [5, 'KeyF'],     // RB / R1 = Skill 2
-      [8, 'KeyI'],     // View / Share = Inventori
-      [9, 'Escape'],   // Menu / Options = Pause
-      [11, 'KeyV'],    // R3 = Ganti Kamera 1st/3rd Person
-      [14, 'Digit1'],  // D-Pad Kiri = Repair Kit
-      [15, 'Digit2'],  // D-Pad Kanan = Energy Drink
-      [17, 'KeyI']     // PS Touchpad = Inventori
+      [0, 'Space'],        // A / Cross = Lompat / Konfirmasi UI
+      [0, 'GamepadA'],     // A / Cross = Konfirmasi Fokus UI
+      [1, 'GamepadB'],     // B / Circle = Dodge-Dash / Turun / Kembali UI
+      [2, 'KeyR'],         // X / Square = Reload
+      [2, 'GamepadX'],     // X / Square = Aksi Cepat UI
+      [3, 'KeyE'],         // Y / Triangle = Interaksi [E]
+      [3, 'GamepadY'],     // Y / Triangle = Interaksi
+      [4, 'KeyQ'],         // LB / L1 = Skill 1
+      [4, 'GamepadLB'],    // LB / L1 = Tab Kiri di UI
+      [5, 'KeyF'],         // RB / R1 = Skill 2
+      [5, 'GamepadRB'],    // RB / R1 = Tab Kanan di UI
+      [6, 'GamepadLT'],    // LT / L2 = Bidik / Aim
+      [7, 'GamepadRT'],    // RT / R2 = Serang / Tembak
+      [8, 'KeyI'],         // View / Share = Inventori
+      [9, 'Escape'],       // Menu / Options = Pause
+      [9, 'GamepadStart'], // Menu / Options = Start
+      [11, 'KeyV'],        // R3 = Ganti Kamera 1st/3rd Person
+      [12, 'GamepadUp'],   // D-Pad Atas = Zoom In / Navigasi UI Atas
+      [13, 'GamepadDown'], // D-Pad Bawah = Zoom Out / Navigasi UI Bawah
+      [14, 'Digit1'],      // D-Pad Kiri = Repair Kit
+      [14, 'GamepadLeft'], // D-Pad Kiri = Navigasi UI Kiri
+      [15, 'Digit2'],      // D-Pad Kanan = Energy Drink
+      [15, 'GamepadRight'],// D-Pad Kanan = Navigasi UI Kanan
+      [16, 'KeyK'],        // Home / Guide = Toko Skin
+      [17, 'KeyI']         // PS Touchpad = Inventori
     ];
 
     for (let i = 0; i < Math.min(20, btns.length); i++) {
@@ -378,11 +391,17 @@ export class Player2Input {
         let anyPad = Math.hypot(lx, ly) > 0.2 || Math.hypot(rx, ry) > 0.2;
         const mapEdge = [
           [0, 'Space'],
+          [0, 'GamepadA'],
+          [1, 'GamepadB'],
           [2, 'KeyR'],
           [3, 'KeyE'],
           [4, 'KeyQ'],
           [5, 'KeyF'],
-          [11, 'KeyV']
+          [8, 'KeyI'],
+          [9, 'Escape'],
+          [11, 'KeyV'],
+          [14, 'Digit1'],
+          [15, 'Digit2']
         ];
         for (let i = 0; i < Math.min(20, btns.length); i++) {
           const cur = btnDown(i);
@@ -1094,15 +1113,74 @@ export function buildRx480GpuModel(opts = {}) {
 }
 
 // ===================== PLAYER =====================
-const REST = {
-  assassin: { r: -0.15, l: -0.15, dur: 0.24 },
-  marksman: { r: -0.9, l: 0, dur: 0.32 },
-  guardian: { r: -0.5, l: -0.9, dur: 0.56 },
-  hacker: { r: -0.35, l: 0, dur: 0.36 },
-  sword: { r: -0.25, l: -0.25, dur: 0.34 },
-  rpg: { r: -1.25, l: -0.85, dur: 0.52 },
-  cyclops: { r: -0.2, l: -0.15, dur: 0.24 }
+function smooth01(t) {
+  const x = t < 0 ? 0 : (t > 1 ? 1 : t);
+  return x * x * (3 - 2 * x);
+}
+function easeOutCubic(t) {
+  const x = t < 0 ? 0 : (t > 1 ? 1 : t);
+  const u = 1 - x;
+  return 1 - u * u * u;
+}
+function easeInOutQuad(t) {
+  const x = t < 0 ? 0 : (t > 1 ? 1 : t);
+  return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) * 0.5;
+}
+
+// Profil postur, stabilisasi, bobot, & ayunan per senjata (zero-GC plain numbers!)
+// Catatan sumbu lokal: armX negatif = angkat ke depan (+Z); armR (-X): armRz < 0 keluar; armL (+X): armLz > 0 keluar.
+const WEAPON_STANCE = {
+  assassin: {
+    r: -0.52, l: -0.46, dur: 0.24,
+    swingR: 0.34, swingL: 0.34, bobMul: 0.85,
+    bodyRate: 15, armRate: 17, landSquash: 0.11,
+    idle:   { rx: -0.52, rz: -0.22, ry: 0.14,  lx: -0.46, lz: 0.22,  ly: -0.14, hRx: -0.16, hRz: -0.06, hLx: -0.14, hLz: 0.06, twist: 0.12, lean: 0.07, roll: 0 },
+    sprint: { rx: 0.44,  rz: -0.34, ry: -0.18, lx: 0.38,  lz: 0.34,  ly: 0.18,  hRx: -0.28, hLx: -0.28, lean: 0.31, twist: 0.06 }
+  },
+  marksman: {
+    r: -1.18, l: -1.04, dur: 0.32,
+    swingR: 0.14, swingL: 0.14, bobMul: 0.45,
+    bodyRate: 13, armRate: 16, landSquash: 0.09,
+    idle:   { rx: -1.26, rz: 0.04,  ry: 0.12,  lx: -1.12, lz: -0.46, ly: -0.22, hRx: 0.06,  hRz: 0,     hLx: 0.04,  hLz: 0,    twist: 0.22, lean: 0.04, roll: 0.02 },
+    sprint: { rx: -1.04, rz: 0.12,  ry: 0.18,  lx: -0.92, lz: -0.42, ly: -0.20, hRx: -0.14, hLx: -0.08, lean: 0.20, twist: 0.16 }
+  },
+  guardian: {
+    r: -0.62, l: -0.24, dur: 0.56,
+    swingR: 0.22, swingL: 0.64, bobMul: 0.72,
+    bodyRate: 10.5, armRate: 12.5, landSquash: 0.14,
+    idle:   { rx: -0.62, rz: -0.18, ry: 0.08,  lx: -0.24, lz: 0.18,  ly: 0,     hRx: -0.28, hRz: -0.06, hLx: 0,     hLz: 0,    twist: -0.10, lean: 0.04, roll: -0.04 },
+    sprint: { rx: -0.78, rz: -0.24, ry: 0.10,  lx: -0.18, lz: 0.22,  ly: 0,     hRx: -0.34, hLx: 0,     lean: 0.24, twist: -0.08 }
+  },
+  hacker: {
+    r: -0.82, l: -0.44, dur: 0.36,
+    swingR: 0.18, swingL: 0.54, bobMul: 0.60,
+    bodyRate: 14, armRate: 15, landSquash: 0.08,
+    idle:   { rx: -0.82, rz: -0.14, ry: 0.08,  lx: -0.44, lz: 0.20,  ly: -0.10, hRx: -0.36, hRz: 0,     hLx: 0.10,  hLz: 0,    twist: 0.08, lean: 0.02, roll: 0 },
+    sprint: { rx: -0.74, rz: -0.20, ry: 0.06,  lx: -0.32, lz: 0.24,  ly: -0.06, hRx: -0.42, hLx: 0.05,  lean: 0.17, twist: 0.05 }
+  },
+  sword: {
+    r: -0.58, l: -0.58, dur: 0.34,
+    swingR: 0.42, swingL: 0.42, bobMul: 0.82,
+    bodyRate: 13.5, armRate: 16, landSquash: 0.12,
+    idle:   { rx: -0.58, rz: -0.34, ry: 0.24,  lx: -0.58, lz: 0.34,  ly: -0.24, hRx: -0.18, hRz: -0.10, hLx: -0.18, hLz: 0.10, twist: 0.04, lean: 0.09, roll: 0 },
+    sprint: { rx: -0.24, rz: -0.44, ry: 0.20,  lx: -0.24, lz: 0.44,  ly: -0.20, hRx: -0.32, hLx: -0.32, lean: 0.27, twist: 0 }
+  },
+  rpg: {
+    r: -1.48, l: -1.30, dur: 0.52,
+    swingR: 0.10, swingL: 0.12, bobMul: 0.42,
+    bodyRate: 9.5, armRate: 12, landSquash: 0.15,
+    idle:   { rx: -1.48, rz: -0.10, ry: 0.10,  lx: -1.30, lz: -0.52, ly: -0.26, hRx: 0.04,  hRz: 0,     hLx: 0.04,  hLz: 0,    twist: 0.26, lean: -0.04, roll: 0.05 },
+    sprint: { rx: -1.28, rz: -0.06, ry: 0.14,  lx: -1.12, lz: -0.48, ly: -0.22, hRx: -0.10, hLx: -0.06, lean: 0.16, twist: 0.20 }
+  },
+  cyclops: {
+    r: -0.36, l: -0.40, dur: 0.26,
+    swingR: 0.72, swingL: 0.76, bobMul: 0.90,
+    bodyRate: 15, armRate: 18, landSquash: 0.10,
+    idle:   { rx: -0.36, rz: -0.16, ry: 0.08,  lx: -0.40, lz: 0.18,  ly: -0.08, hRx: 0,     hRz: 0,     hLx: 0,     hLz: 0,    twist: 0.14, lean: 0.03, roll: 0 },
+    sprint: { rx: -0.22, rz: -0.14, ry: 0,     lx: -0.22, lz: 0.14,  ly: 0,     hRx: 0,     hLx: 0,     lean: 0.24, twist: 0 }
+  }
 };
+const REST = WEAPON_STANCE;
 
 export class Player {
   constructor(scene) {
@@ -1112,47 +1190,37 @@ export class Player {
     this.body = new THREE.Group();
     this.root.add(this.body);
 
-    // Material dasar & fallback sementara (dipakai sebelum GLB Viking selesai dimuat ~120ms)
-    this.mMetal = new THREE.MeshStandardMaterial({ color: 0x8b95a0, roughness: 0.32, metalness: 0.72 });
-    this.mShirt = new THREE.MeshStandardMaterial({ color: 0x5c4330, roughness: 0.52, metalness: 0.22 });
-    this.mHead = new THREE.MeshStandardMaterial({ color: 0xdab492, roughness: 0.55, metalness: 0.08 });
-    this.mPants = new THREE.MeshStandardMaterial({ color: 0x3b3532, roughness: 0.62, metalness: 0.14 });
-    this.mShoe = new THREE.MeshStandardMaterial({ color: 0x2a201a, roughness: 0.65, metalness: 0.22 });
-    this.mTrim = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0xb45309, emissiveIntensity: 0.55, roughness: 0.28 });
+    // Material PBR Procedural Medieval Knight (langsung siap 0ms, tanpa GLB eksternal, sinkron 11 skin!)
+    this.mMetal = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.28, metalness: 0.82 });
+    this.mShirt = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.36, metalness: 0.68 });
+    this.mHead = new THREE.MeshStandardMaterial({ color: 0xf1c7a5, roughness: 0.56, metalness: 0.05 });
+    this.mPants = new THREE.MeshStandardMaterial({ color: 0x362f2c, roughness: 0.64, metalness: 0.18 });
+    this.mShoe = new THREE.MeshStandardMaterial({ color: 0x2a2422, roughness: 0.42, metalness: 0.62 });
+    this.mTrim = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0xb45309, emissiveIntensity: 0.55, roughness: 0.24, metalness: 0.78 });
     this.mWhite = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, metalness: 0.1 });
     this.mBeam = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.42, depthWrite: false });
     this.mFlash = 0;
 
-    // Grup fallback humanoid sementara (otomatis disembunyikan begitu High-Poly Viking GLB terpasang!)
-    this.fallbackGroup = new THREE.Group();
-    this.body.add(this.fallbackGroup);
-    this._add(new THREE.CapsuleGeometry(0.24, 0.52, 16, 28), this.mShirt, 0, 1.32, 0, this.fallbackGroup);
-
-    // Sendi artikulasi presisi cocok 100% dengan titik potong High-Poly Viking Warrior GLB!
+    // Sendi artikulasi presisi (dipertahankan 100% kompatibel dengan animasi senjata di _animate())
     this.headPivot = new THREE.Group();
     this.headPivot.position.set(0, 1.775, 0);
     this.body.add(this.headPivot);
-    this.fallbackHead = this._add(new THREE.SphereGeometry(0.16, 24, 16), this.mHead, 0, 0.18, 0, this.headPivot);
 
     this.armL = new THREE.Group();
     this.armL.position.set(0.191, 1.559, 0);
     this.body.add(this.armL);
-    this.fallbackArmL = this._add(new THREE.CapsuleGeometry(0.085, 0.46, 12, 20), this.mShirt, 0.09, -0.28, 0, this.armL);
 
     this.armR = new THREE.Group();
     this.armR.position.set(-0.191, 1.559, 0);
     this.body.add(this.armR);
-    this.fallbackArmR = this._add(new THREE.CapsuleGeometry(0.085, 0.46, 12, 20), this.mShirt, -0.09, -0.28, 0, this.armR);
 
     this.legL = new THREE.Group();
     this.legL.position.set(0.148, 0.874, 0);
     this.body.add(this.legL);
-    this.fallbackLegL = this._add(new THREE.CapsuleGeometry(0.105, 0.58, 12, 20), this.mPants, 0, -0.44, 0, this.legL);
 
     this.legR = new THREE.Group();
     this.legR.position.set(-0.148, 0.874, 0);
     this.body.add(this.legR);
-    this.fallbackLegR = this._add(new THREE.CapsuleGeometry(0.105, 0.58, 12, 20), this.mPants, 0, -0.44, 0, this.legR);
 
     this.handR = new THREE.Group();
     this.handR.position.set(-0.12, -0.56, 0.08);
@@ -1161,16 +1229,18 @@ export class Player {
     this.handL.position.set(0.11, -0.58, 0.04);
     this.armL.add(this.handL);
 
-    // Wadah perisai Nordik di punggung + daftar material PBR Viking (untuk pewarnaan Katalog Skin High-Poly!)
+    // Wadah perisai Medieval di punggung + peta material PBR (dipakai _applySkinColors & mFlash)
     this.vikingShieldHolder = new THREE.Group();
-    this.vikingShieldHolder.position.set(0, 1.38, -0.25);
-    this.vikingShieldHolder.scale.setScalar(0.84);
+    this.vikingShieldHolder.position.set(0, 1.38, -0.27);
+    this.vikingShieldHolder.scale.setScalar(0.92);
     this.body.add(this.vikingShieldHolder);
     this.vikingMats = new Map();
-    this.vikingLoaded = false;
+    this.vikingLoaded = true;
+    this.medievalHelmGroup = null;
+    this.medievalCape = null;
 
-    // Muat & pasangkan 7 bagian High-Poly Viking Medieval Warrior secara artikulatif!
-    this._attachHighPolyViking();
+    // Bangun Model 3D Ksatria Medieval Prosedural buatan sendiri!
+    this._buildProceduralMedievalModel();
 
     // Wadah aksesori 3D High-Poly Katalog Skin (rambut, ikat kepala, jubah, helm, cakar, katana, aura!)
     this.skinAccHead = new THREE.Group();
@@ -1258,6 +1328,7 @@ export class Player {
     this.installT = 0;
     this.speedBuffT = 0;
     this.invulnT = 0;
+    this._dodgeCd = 0;
     this.firstPerson = false;
     this.hideRightBlade = false;
     this.hideLeftBlade = false;
@@ -1270,71 +1341,160 @@ export class Player {
     this.onDoubleJump = null;
     this.roleId = null;
     this.weapon = null;
+    this.stance = WEAPON_STANCE.assassin;
     this.restR = 0;
     this.restL = 0;
+    this._prevFacing = Math.PI;
+    this._turnVel = 0;
+    this._smoothAmt = 0;
     this.onFootstep = null;
     this.onJump = null;
     this.onLand = null;
     this.onWaterSplash = null;
     this.onSwimStroke = null;
 
-    const keys = ['legL', 'legR', 'armLx', 'armRx', 'armLz', 'armRz', 'lean', 'bodyY', 'twist', 'headX'];
+    const keys = [
+      'legL', 'legR',
+      'armLx', 'armRx', 'armLy', 'armRy', 'armLz', 'armRz',
+      'handLx', 'handLz', 'handRx', 'handRz',
+      'lean', 'bodyRoll', 'bodyY', 'twist', 'headX', 'headY'
+    ];
     this._t = {};
     this._c = {};
     for (const k of keys) { this._t[k] = 0; this._c[k] = 0; }
   }
 
-  _attachHighPolyViking() {
-    _getVikingTemplate().then((parts) => {
-      if (!parts || !this.root || !this.root.parent) return;
-      const getMatClone = (srcMat) => {
-        const key = srcMat.name || 'VikingDefault';
-        let cm = this.vikingMats.get(key);
-        if (!cm) {
-          cm = srcMat.clone();
-          cm.userData.baseRough = cm.roughness;
-          cm.userData.baseMetal = cm.metalness;
-          cm.userData.baseEmissive = new THREE.Color(0x000000);
-          cm.userData.baseEmissiveInt = 0;
-          this.vikingMats.set(key, cm);
-        }
-        return cm;
-      };
-      const mountPart = (nodeName, targetParent) => {
-        const list = parts[nodeName];
-        if (!list) return;
-        const g = new THREE.Group();
-        g.name = nodeName + '_inst';
-        for (let i = 0; i < list.length; i++) {
-          const item = list[i];
-          const mat = getMatClone(item.mat);
-          const mesh = new THREE.Mesh(item.geo, mat);
-          mesh.userData.sharedAsset = true;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          g.add(mesh);
-        }
-        targetParent.add(g);
-      };
+  _buildProceduralMedievalModel() {
+    // Buat material PBR terpisah per zona zirah Medieval agar setiap skin 100% sinkron & bisa di-flash saat kena hit
+    const regMat = (key, color, roughness, metalness, side = THREE.FrontSide) => {
+      const mt = new THREE.MeshStandardMaterial({ color, roughness, metalness, side });
+      mt.userData.baseRough = roughness;
+      mt.userData.baseMetal = metalness;
+      mt.userData.baseEmissive = new THREE.Color(0x000000);
+      mt.userData.baseEmissiveInt = 0;
+      this.vikingMats.set(key, mt);
+      return mt;
+    };
 
-      mountPart('VikingTorso', this.body);
-      mountPart('VikingHead', this.headPivot);
-      mountPart('VikingLegL', this.legL);
-      mountPart('VikingLegR', this.legR);
-      mountPart('VikingArmL', this.armL);
-      mountPart('VikingArmR', this.armR);
-      mountPart('VikingShield', this.vikingShieldHolder);
+    const mSkin = regMat('_8___Default', 0xf1c7a5, 0.56, 0.04);      // Wajah & leher
+    const mChest = regMat('_5___Default', 0x5c6674, 0.30, 0.78);     // Pelat dada (Cuirass) & helm
+    const mShoulder = regMat('_4___Default', 0x707b8a, 0.26, 0.84);  // Pauldrons bahu & pelindung lutut/siku
+    const mFur = regMat('_0___Default', 0x4a2520, 0.78, 0.08, THREE.DoubleSide); // Kerah bulu & jubah Medieval
+    const mArms = regMat('_7___Default', 0x454d58, 0.36, 0.68);      // Lengan zirah & sarung tangan Gauntlet
+    const mBelt = regMat('_3___Default', 0x3b281c, 0.66, 0.24);      // Sabuk kulit, tassets & celana gambeson
+    const mBoots = regMat('_9___Default', 0x2b292c, 0.34, 0.74);     // Greaves & sepatu bot baja
+    const mShield = regMat('_2___Default', 0x334155, 0.38, 0.58);    // Perisai punggung Heater Shield
+    const mEye = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.2, metalness: 0.1 });
+    const mLeather = new THREE.MeshStandardMaterial({ color: 0x3a2417, roughness: 0.76, metalness: 0.12 });
 
-      // Sembunyikan fallback sementara
-      this.fallbackGroup.visible = false;
-      this.fallbackHead.visible = false;
-      this.fallbackArmL.visible = false;
-      this.fallbackArmR.visible = false;
-      this.fallbackLegL.visible = false;
-      this.fallbackLegR.visible = false;
-      this.vikingLoaded = true;
-      this._applySkinColors();
-    });
+    const addPart = (geo, mat, x, y, z, parent, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      if (sx !== 1 || sy !== 1 || sz !== 1) m.scale.set(sx, sy, sz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+
+    // ==================== 1. TORSO & CUIRASS MEDIEVAL (body) ====================
+    // Gambeson dalam & pelat dada pahatan (Cuirass)
+    addPart(new THREE.CylinderGeometry(0.22, 0.19, 0.64, 16), mBelt, 0, 1.28, 0, this.body, 0, 0, 0, 1.05, 1, 0.82);
+    addPart(new THREE.CylinderGeometry(0.245, 0.205, 0.44, 16), mChest, 0, 1.42, 0.015, this.body, 0, 0, 0, 1.08, 1, 0.86);
+    // Tulang punggung pelat dada depan (ridge) + hiasan lambang dada
+    addPart(new THREE.BoxGeometry(0.06, 0.38, 0.08), this.mTrim, 0, 1.44, 0.19, this.body, 0.06, 0, 0);
+    addPart(new THREE.BoxGeometry(0.24, 0.055, 0.055), this.mTrim, 0, 1.48, 0.19, this.body);
+    // Gorget (pelindung leher baja) & kerah mantel bulu bangsawan
+    addPart(new THREE.CylinderGeometry(0.145, 0.21, 0.12, 16), mShoulder, 0, 1.66, 0, this.body);
+    addPart(new THREE.TorusGeometry(0.22, 0.058, 10, 22), mFur, 0, 1.63, -0.02, this.body, Math.PI / 2 + 0.14, 0, 0, 1.12, 0.92, 1);
+    // Sabuk kulit tebal + gesper emas/trim
+    addPart(new THREE.CylinderGeometry(0.215, 0.218, 0.11, 18), mLeather, 0, 1.04, 0, this.body, 0, 0, 0, 1.08, 1, 0.86);
+    addPart(new THREE.BoxGeometry(0.11, 0.095, 0.06), this.mTrim, 0, 1.04, 0.19, this.body);
+    // Tassets (rok pelat zirah 4 sisi melindungi pinggul)
+    addPart(new THREE.BoxGeometry(0.24, 0.22, 0.055), mChest, 0, 0.90, 0.17, this.body, -0.12, 0, 0);
+    addPart(new THREE.BoxGeometry(0.24, 0.22, 0.055), mChest, 0, 0.90, -0.17, this.body, 0.12, 0, 0);
+    addPart(new THREE.BoxGeometry(0.06, 0.24, 0.22), mShoulder, 0.22, 0.91, 0, this.body, 0, 0, -0.16);
+    addPart(new THREE.BoxGeometry(0.06, 0.24, 0.22), mShoulder, -0.22, 0.91, 0, this.body, 0, 0, 0.16);
+
+    // Jubah Medieval mengalir di punggung (berengsel di bahu agar berkibar halus saat berlari)
+    const capePivot = new THREE.Group();
+    capePivot.position.set(0, 1.60, -0.20);
+    this.body.add(capePivot);
+    const capeMesh = addPart(new THREE.PlaneGeometry(0.56, 1.08, 4, 6), mFur, 0, -0.54, -0.02, capePivot, 0.10, Math.PI, 0);
+    capeMesh.castShadow = false;
+    // Strip trim bawah jubah
+    addPart(new THREE.BoxGeometry(0.54, 0.045, 0.015), this.mTrim, 0, -1.04, -0.075, capePivot, 0.10, 0, 0);
+    this.medievalCape = capePivot;
+
+    // ==================== 2. KEPALA & HELM MEDIEVAL (headPivot) ====================
+    addPart(new THREE.CylinderGeometry(0.078, 0.092, 0.12, 12), mSkin, 0, 0.04, 0, this.headPivot);
+    addPart(new THREE.SphereGeometry(0.155, 20, 16), mSkin, 0, 0.19, 0, this.headPivot, 0, 0, 0, 0.96, 1.05, 0.98);
+    // Mata & alis tegas
+    addPart(new THREE.SphereGeometry(0.021, 10, 8), mEye, -0.054, 0.205, 0.138, this.headPivot);
+    addPart(new THREE.SphereGeometry(0.021, 10, 8), mEye, 0.054, 0.205, 0.138, this.headPivot);
+    addPart(new THREE.BoxGeometry(0.055, 0.014, 0.02), mLeather, -0.054, 0.238, 0.142, this.headPivot, 0, 0, 0.12);
+    addPart(new THREE.BoxGeometry(0.055, 0.014, 0.02), mLeather, 0.054, 0.238, 0.142, this.headPivot, 0, 0, -0.12);
+
+    // Grup Helm Kesatria Medieval (Sallet/Barbute + Visor + Jambul Plume)
+    // Ditampilkan penuh untuk skin Knight (repo_original/gold/shadow), disembunyikan otomatis bila skin memakai rambut/topeng sendiri
+    const helmG = new THREE.Group();
+    this.headPivot.add(helmG);
+    addPart(new THREE.SphereGeometry(0.175, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.62), mChest, 0, 0.20, -0.005, helmG);
+    // Pelindung pipi & batang hidung (nasal guard) khas Medieval
+    addPart(new THREE.BoxGeometry(0.052, 0.17, 0.14), mChest, -0.145, 0.13, 0.02, helmG, 0, 0, 0.10);
+    addPart(new THREE.BoxGeometry(0.052, 0.17, 0.14), mChest, 0.145, 0.13, 0.02, helmG, 0, 0, -0.10);
+    addPart(new THREE.BoxGeometry(0.028, 0.13, 0.032), this.mTrim, 0, 0.195, 0.165, helmG);
+    // Lingkar mahkota/alis helm & jambul ksatria (crest plume)
+    addPart(new THREE.TorusGeometry(0.168, 0.022, 10, 24), this.mTrim, 0, 0.255, 0, helmG, Math.PI / 2, 0, 0);
+    addPart(new THREE.BoxGeometry(0.038, 0.09, 0.26), this.mTrim, 0, 0.365, -0.02, helmG, -0.12, 0, 0);
+    addPart(new THREE.ConeGeometry(0.048, 0.24, 10), mFur, 0, 0.39, -0.14, helmG, -0.95, 0, 0);
+    this.medievalHelmGroup = helmG;
+
+    // ==================== 3. LENGAN, PAULDRONS & GAUNTLETS (armL, armR) ====================
+    const buildArm = (parent, side) => {
+      // side: +1 = armL, -1 = armR
+      // Pauldron (pelindung bahu berlapis khas Medieval)
+      addPart(new THREE.SphereGeometry(0.135, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.65), mShoulder, side * 0.08, 0.03, 0, parent, 0, 0, -side * 0.32);
+      addPart(new THREE.TorusGeometry(0.125, 0.022, 8, 18), this.mTrim, side * 0.095, -0.02, 0, parent, Math.PI / 2, -side * 0.32, 0);
+      // Lengan atas (rerebrace)
+      addPart(new THREE.CylinderGeometry(0.072, 0.066, 0.28, 12), mArms, side * 0.09, -0.17, 0.01, parent);
+      // Pelindung siku (couter)
+      addPart(new THREE.SphereGeometry(0.078, 12, 10), mShoulder, side * 0.095, -0.31, -0.01, parent);
+      // Lengan bawah (vambrace) & sarung tangan baja (gauntlet)
+      addPart(new THREE.CylinderGeometry(0.074, 0.058, 0.26, 12), mChest, side * 0.105, -0.44, 0.035, parent, -0.14, 0, 0);
+      addPart(new THREE.BoxGeometry(0.095, 0.11, 0.095), mBoots, side * 0.11, -0.57, 0.06, parent);
+    };
+    buildArm(this.armL, 1);
+    buildArm(this.armR, -1);
+
+    // ==================== 4. KAKI, GREAVES & SABATONS (legL, legR) ====================
+    const buildLeg = (parent) => {
+      // Paha (cuisse)
+      addPart(new THREE.CylinderGeometry(0.096, 0.082, 0.38, 14), mBelt, 0, -0.20, 0, parent);
+      // Pelindung lutut (poleyn)
+      addPart(new THREE.SphereGeometry(0.088, 12, 10), mShoulder, 0, -0.41, 0.035, parent, 0, 0, 0, 0.95, 1.05, 0.85);
+      addPart(new THREE.BoxGeometry(0.055, 0.055, 0.04), this.mTrim, 0, -0.41, 0.095, parent, 0, 0, Math.PI / 4);
+      // Betis baja (greave)
+      addPart(new THREE.CylinderGeometry(0.082, 0.068, 0.36, 14), mBoots, 0, -0.61, -0.005, parent);
+      // Sepatu bot zirah (sabaton)
+      addPart(new THREE.BoxGeometry(0.145, 0.11, 0.25), mBoots, 0, -0.815, 0.045, parent);
+      addPart(new THREE.BoxGeometry(0.15, 0.035, 0.08), this.mTrim, 0, -0.77, 0.13, parent);
+    };
+    buildLeg(this.legL);
+    buildLeg(this.legR);
+
+    // ==================== 5. PERISAI PUNGGUNG MEDIEVAL (Heater Shield) ====================
+    const shG = new THREE.Group();
+    this.vikingShieldHolder.add(shG);
+    // Badan perisai segi-6/perisai ksatria + bingkai baja + boss tengah + salib trim bercahaya
+    addPart(new THREE.CylinderGeometry(0.42, 0.30, 0.06, 6), mShield, 0, 0, 0, shG, Math.PI / 2, Math.PI / 6, 0, 0.92, 1, 1.16);
+    addPart(new THREE.TorusGeometry(0.39, 0.032, 8, 6), mShoulder, 0, 0, -0.02, shG, 0, 0, Math.PI / 6, 0.92, 1.14, 1);
+    addPart(new THREE.SphereGeometry(0.09, 14, 10), this.mTrim, 0, 0.02, -0.05, shG, 0, 0, 0, 1, 1, 0.55);
+    addPart(new THREE.BoxGeometry(0.06, 0.56, 0.03), this.mTrim, 0, 0, -0.042, shG);
+    addPart(new THREE.BoxGeometry(0.44, 0.06, 0.03), this.mTrim, 0, 0.06, -0.042, shG);
+
+    this._applySkinColors();
   }
 
   _add(geo, mat, x, y, z, parent) {
@@ -1371,12 +1531,14 @@ export class Player {
       this.handR.add(this.weapon.right);
       if (this.weapon.left) this.handL.add(this.weapon.left);
     }
-    const r = REST[role.id];
+    const r = WEAPON_STANCE[role.id] || WEAPON_STANCE.assassin;
+    this.stance = r;
     this.restR = r.r;
     this.restL = r.l;
     this.attackStyle = role.id;
     this.attackDur = r.dur;
     this.attackT = 1;
+    this.aimHold = 0;
     this._applySkinColors();
   }
 
@@ -1401,15 +1563,19 @@ export class Player {
 
   _applySkinColors() {
     const role = ROLES[this.roleId] || ROLES.assassin;
-    const isVikingBackShield = this.skinId === 'repo_original' || this.skinId === 'repo_gold' || this.skinId === 'repo_shadow';
-    if (this.vikingShieldHolder) this.vikingShieldHolder.visible = isVikingBackShield;
+    const isKnightSkin = this.skinId === 'repo_original' || this.skinId === 'repo_gold' || this.skinId === 'repo_shadow';
+    if (this.vikingShieldHolder) this.vikingShieldHolder.visible = isKnightSkin;
+    if (this.medievalHelmGroup) this.medievalHelmGroup.visible = isKnightSkin;
+    if (this.medievalCape) this.medievalCape.visible = this.skinId !== 'magneto';
 
-    // Skema pewarnaan PBR untuk 9 material High-Poly Viking Warrior agar semua 11 Skin mempertahankan relief kulit, baju zirah & normal map!
-    // _8: Kepala/tubuh dasar | _9: Sepatu bot | _3: Sabuk & rok zirah | _5: Zirah dada
-    // _4: Pelindung bahu | _0: Kerah bulu | _7: Lengan & sarung tangan | wire: Gesper logam | _2: Perisai punggung
+    // Palet warna 11 Skin bertema Medieval (sinkron dengan pelat zirah prosedural buatan sendiri!)
+    // _8: Wajah/kulit | _5: Cuirass dada & helm | _4: Pauldrons bahu | _0: Kerah bulu & jubah
+    // _7: Lengan zirah | _3: Sabuk & tassets | _9: Greaves & sepatu bot | _2: Perisai punggung
     const themes = {
       repo_original: {
-        all: 0xffffff, metal: null, rough: null, em: 0x000000, ei: 0,
+        all: 0x6b7785, skin: 0xf1c7a5, chest: 0x64748b, shoulder: 0x8b98a8,
+        fur: 0x7f1d1d, arms: 0x475569, belt: 0x3f2a1d, boots: 0x2c323b, shield: 0x334155,
+        metal: null, rough: null, em: 0x000000, ei: 0,
         trim: role.color, beam: role.color
       },
       repo_gold: {
@@ -1778,9 +1944,15 @@ export class Player {
     this.pos.copy(pos);
     this.vel.set(0, 0, 0);
     this.facing = yaw;
+    this._prevFacing = yaw;
+    this._turnVel = 0;
+    this._smoothAmt = 0;
     this.root.rotation.set(0, yaw, 0);
     this.root.scale.setScalar(1);
     this.body.rotation.set(0, 0, 0);
+    this.handR.rotation.set(0, 0, 0);
+    this.handL.rotation.set(0, 0, 0);
+    this.headPivot.rotation.set(0, 0, 0);
     this.onGround = true;
     this.inWater = false;
     this.swimPhase = 0;
@@ -1816,7 +1988,9 @@ export class Player {
     this.attackT = 0;
     this.attackDurCur = this.attackDur * durScale;
     if (this.attackStyle === 'assassin' || this.attackStyle === 'sword') this.attackSide = 1 - this.attackSide;
-    if (this.attackStyle === 'marksman') this.aimHold = 0.8;
+    if (this.attackStyle === 'marksman') this.aimHold = 0.85;
+    else if (this.attackStyle === 'rpg') this.aimHold = 0.72;
+    else if (this.attackStyle === 'cyclops') this.aimHold = 0.48;
   }
   playInstall() { this.installT = 0.9; }
   flinch() { this.flinchT = 0.25; this.mFlash = 0.15; }
@@ -1904,7 +2078,7 @@ export class Player {
     } else {
       const water = opts.water || null;
       if (water) this._swimSeaY = water.seaY;
-      const overOceanNow = !!(water && this.pos.z < water.shoreZ);
+      const overOceanNow = this._isOverOcean(water);
       if (!overOceanNow && this.inWater) this.inWater = false;
 
       if (this.stamina <= 0) this.exhausted = true;
@@ -1964,6 +2138,21 @@ export class Player {
         }
       }
       if (this.doubleFlipT > 0) this.doubleFlipT = Math.max(0, this.doubleFlipT - dt);
+      if (this._dodgeCd > 0) this._dodgeCd = Math.max(0, this._dodgeCd - dt);
+
+      // Tombol B / Circle di Controller: Dodge-Dash cepat saat bertarung di darat (dengan i-frame singkat & rumble!)
+      if (opts.canMove && this.onGround && !this.inWater && !this.flying && input.wasPressed('GamepadB') && this._dodgeCd <= 0 && this.stamina >= 16) {
+        const dashX = ml > 0.1 ? (mx / ml) : Math.sin(this.facing);
+        const dashZ = ml > 0.1 ? (mz / ml) : Math.cos(this.facing);
+        this.vel.x = dashX * 19.5;
+        this.vel.z = dashZ * 19.5;
+        this.stamina = Math.max(0, this.stamina - 16);
+        this.staminaDelay = 0.65;
+        this.invulnT = Math.max(this.invulnT, 0.28);
+        this._dodgeCd = 0.72;
+        this.landT = 0.12;
+        if (input.rumble) input.rumble(75, 0.3, 0.45);
+      }
 
       if (this.inWater && water) {
         // Gaya apung alami di permukaan laut berombak
@@ -1983,13 +2172,14 @@ export class Player {
         if (!water || this.pos.y > water.swimY + 0.35) this.inWater = false;
       }
 
-      // Deteksi tercebur ke lautan & batasan berenang aman (tidak tembus bawah daratan Hub!)
+      // Deteksi tercebur ke lautan & batasan berenang aman 360° mengelilingi seluruh map!
       if (water) {
-        const nowOverOcean = this.pos.z < water.shoreZ;
+        const nowOverOcean = this._isOverOcean(water);
         if (nowOverOcean) {
           if (this.pos.x < water.minX) this.pos.x = water.minX;
           else if (this.pos.x > water.maxX) this.pos.x = water.maxX;
           if (this.pos.z < water.minZ) this.pos.z = water.minZ;
+          else if (water.maxZ !== undefined && this.pos.z > water.maxZ) this.pos.z = water.maxZ;
 
           if (!justWaterLeaped && !this.onGround && this.pos.y <= water.swimY + 0.16) {
             this.inWater = true;
@@ -2000,10 +2190,6 @@ export class Player {
             if (!wasInWater && this.onWaterSplash) {
               this.onWaterSplash(Math.min(1.8, Math.max(0.55, fallSpd / 11)));
             }
-          }
-          // Cegah berenang masuk ke bawah tanah daratan Hub di sisi luar pantai barat/timur (|x| > 84)
-          if (this.inWater && Math.abs(this.pos.x) > 84.0 && this.pos.z > water.shoreZ - 2.6) {
-            this.pos.z = water.shoreZ - 2.6;
           }
         } else {
           this.inWater = false;
@@ -2022,13 +2208,17 @@ export class Player {
       } else {
         this.swimPhase += dt * 2.2;
       }
-    } else if (this.onGround && hs > 1) {
+    } else if (this.onGround && hs > 0.65) {
       const prev = Math.floor(this.phase / Math.PI);
-      this.phase += dt * hs * 1.7;
-      if (Math.floor(this.phase / Math.PI) !== prev && this.onFootstep) this.onFootstep(this.sprinting);
-    } else if (hs <= 1) {
-      this.phase = 0;
+      this.phase += dt * hs * 1.65;
+      if (Math.floor(this.phase / Math.PI) !== prev && hs > 1.0 && this.onFootstep) this.onFootstep(this.sprinting);
     }
+
+    // Laju putar badan halus (untuk banking miring natural & inersia senjata — zero GC!)
+    const yawDiff = wrapAngle(this.facing - this._prevFacing);
+    this._prevFacing = this.facing;
+    const rawTurn = dt > 0.0005 ? clamp(yawDiff / dt, -8, 8) : 0;
+    this._turnVel += (rawTurn - this._turnVel) * Math.min(1, dt * 10);
 
     if (this.attackT < 1) this.attackT = Math.min(1, this.attackT + dt / (this.attackDurCur || this.attackDur));
     if (this.aimHold > 0) this.aimHold -= dt;
@@ -2102,8 +2292,8 @@ export class Player {
       }
     }
 
-    // Tanah (di atas lautan terbuka z < shoreZ tidak ada lantai y = 0 sehingga bisa jatuh tercebur & berenang!)
-    const overOcean = !!(water && p.z < water.shoreZ);
+    // Tanah (di atas lautan terbuka di ke-4 sisi daratan tidak ada lantai y = 0 sehingga bisa jatuh tercebur & berenang 360°!)
+    const overOcean = this._isOverOcean(water);
     let ground = overOcean ? -7.0 : 0;
     for (let i = 0; i < nLen; i++) {
       const b = nearCols[i];
@@ -2126,6 +2316,16 @@ export class Player {
     this.groundY = ground;
   }
 
+  _isOverOcean(water) {
+    if (!water) return false;
+    const p = this.pos;
+    if (p.z < water.shoreZ) return true;
+    if (water.landMaxZ !== undefined && p.z > water.landMaxZ) return true;
+    if (water.landMinX !== undefined && p.x < water.landMinX) return true;
+    if (water.landMaxX !== undefined && p.x > water.landMaxX) return true;
+    return false;
+  }
+
   _overlapXZ(b, r) {
     const p = this.pos;
     const cx = clamp(p.x, b.min.x, b.max.x);
@@ -2138,33 +2338,80 @@ export class Player {
   _animate(dt) {
     const v = this.vel;
     const hs = Math.hypot(v.x, v.z);
-    const amt = Math.min(1, hs / 6);
-    const run = this.sprinting && hs > 1;
-    const amp = run ? 1.05 : 0.7;
+    const rawAmt = Math.min(1, hs / 6);
+    this._smoothAmt += (rawAmt - this._smoothAmt) * Math.min(1, dt * 11);
+    const amt = this._smoothAmt;
+    const run = this.sprinting && hs > 1.2;
+    this._sprintBlend = (this._sprintBlend || 0) + ((run ? 1 : 0) - (this._sprintBlend || 0)) * Math.min(1, dt * 8.5);
+    const spB = this._sprintBlend;
+
+    const st = this.stance || WEAPON_STANCE.assassin;
+    const idl = st.idle;
+    const spr = st.sprint;
+    const amp = 0.68 + spB * 0.37;
     const sw = Math.sin(this.phase) * amp * amt;
+    const sw2 = Math.cos(this.phase) * amp * amt;
+    const breath = Math.sin(this.time * 2.3);
+    const idleFade = 1 - amt;
+    const carry = this.carrying || this.installT > 0;
     const T = this._t;
+
+    // 1. Kaki & bob vertikal tubuh sesuai bobot senjata (stabil saat bidik/senjata berat!)
     T.legL = sw;
     T.legR = -sw;
-    T.armLx = -sw * 0.85 + this.restL;
-    T.armRx = sw * 0.85 + this.restR;
-    T.armLz = 0.07;
-    T.armRz = -0.07;
-    T.twist = 0;
-    T.headX = 0;
-    T.lean = run ? 0.24 : amt * 0.06;
-    if (hs < 0.4) {
-      const b = Math.sin(this.time * 2.2);
-      T.bodyY = b * 0.025;
-      T.armLz = 0.07 + b * 0.03;
-      T.armRz = -T.armLz;
-    } else {
-      T.bodyY = Math.abs(Math.sin(this.phase)) * 0.07 * amt;
+    const stepBob = Math.abs(Math.sin(this.phase)) * 0.068 * amt * st.bobMul;
+    T.bodyY = breath * 0.024 * idleFade + stepBob;
+
+    // 2. Postur senjata terstabilisasi: blend mulus antara Idle/Walk -> Sprint per-senjata!
+    const baseRx = idl.rx + (spr.rx - idl.rx) * spB;
+    const baseLx = idl.lx + (spr.lx - idl.lx) * spB;
+    const baseRz = idl.rz + (spr.rz - idl.rz) * spB;
+    const baseLz = idl.lz + (spr.lz - idl.lz) * spB;
+    const baseRy = idl.ry + (spr.ry - idl.ry) * spB;
+    const baseLy = idl.ly + (spr.ly - idl.ly) * spB;
+    const baseHRx = idl.hRx + (spr.hRx - idl.hRx) * spB;
+    const baseHLx = idl.hLx + (spr.hLx - idl.hLx) * spB;
+
+    // Redaman ayunan lengan per-senjata + micro-sway horizontal & pernapasan halus (anti-kaku!)
+    const breathArm = breath * 0.032 * idleFade;
+    const swayHoriz = sw2 * 0.045 * amt;
+    const turnLag = clamp(-this._turnVel * 0.028, -0.14, 0.14);
+
+    T.armRx = baseRx + sw * st.swingR + breathArm;
+    T.armLx = baseLx - sw * st.swingL + breathArm;
+    T.armRz = baseRz - breath * 0.022 * idleFade + swayHoriz * 0.5;
+    T.armLz = baseLz + breath * 0.022 * idleFade + swayHoriz * 0.5;
+    T.armRy = baseRy + turnLag * 0.7;
+    T.armLy = baseLy + turnLag * 0.7;
+
+    // Wrist counter-tilt agar laras / bilah senjata selalu sejajar & tidak menembus lantai saat melangkah/mendarat
+    const landDip = this.landT > 0 ? smooth01(this.landT / 0.15) : 0;
+    T.handRx = baseHRx - sw * st.swingR * 0.35 + landDip * 0.14;
+    T.handLx = baseHLx + sw * st.swingL * 0.35 + landDip * 0.12;
+    T.handRz = idl.hRz + turnLag * 0.6;
+    T.handLz = idl.hLz + turnLag * 0.6;
+
+    // Gerak melingkar halus tongkat & orb untuk Hacker saat diam/jalan
+    if (this.attackStyle === 'hacker' && !carry) {
+      T.armRx += Math.sin(this.time * 2.1) * 0.035;
+      T.armRz += Math.cos(this.time * 1.7) * 0.035;
+      T.handRz += Math.sin(this.time * 2.4) * 0.08;
     }
+
+    // Torso lean, twist, hip weight-shift (bodyRoll), dan head counter-rotation agar mata tetap fokus ke depan!
+    T.lean = (idl.lean + (spr.lean - idl.lean) * spB) * (0.4 + 0.6 * (amt > 0.1 ? 1 : 0.7)) + amt * 0.04 + landDip * 0.12;
+    T.twist = (idl.twist + (spr.twist - idl.twist) * spB) + sw * 0.075 * (1 - spB * 0.3);
+    T.bodyRoll = idl.roll + sw * 0.032 + clamp(-this._turnVel * 0.024, -0.10, 0.10) * (0.35 + amt * 0.65);
+    T.headX = -T.lean * 0.35;
+    T.headY = -T.twist * 0.82;
 
     if (this.inWater) {
       // Animasi Berenang 3D realistis (gaya bebas / gaya dada saat bergerak, mengapung treading water saat diam!)
       const activeSwim = hs > 0.7;
       const sp = this.swimPhase;
+      T.armLy = 0; T.armRy = 0;
+      T.handLx = 0; T.handLz = 0; T.handRx = 0; T.handRz = 0;
+      T.bodyRoll = 0; T.headY = 0;
       if (activeSwim) {
         const stroke = Math.sin(sp);
         const strokeC = Math.cos(sp);
@@ -2198,22 +2445,33 @@ export class Player {
       T.armRx = this.restR - 0.15;
       T.armLz = 0.32;
       T.armRz = -0.32;
+      T.armLy = 0; T.armRy = 0;
+      T.handRx = 0; T.handLx = 0; T.handRz = 0; T.handLz = 0;
       T.lean = Math.min(0.62, hs * 0.032);
+      T.twist = 0;
+      T.headY = 0;
       T.bodyY = Math.sin(this.time * 4.5) * 0.13;
     } else if (!this.onGround) {
-      if (v.y > 0) { // tekuk
-        T.legL = -0.8; T.legR = -0.35;
-        T.armLx = -2.5; T.armRx = -2.5; T.armLz = 0.25; T.armRz = -0.25;
-      } else { // rentang
-        T.legL = 0.25; T.legR = -0.25;
-        T.armLx = -0.5; T.armRx = -0.5; T.armLz = 0.95; T.armRz = -0.95;
+      // Lompat & jatuh tetap menjaga stabilisasi senjata (tidak melempar senjata liar ke atas kepala!)
+      if (v.y > 0) {
+        T.legL = -0.78; T.legR = -0.32;
+        T.armRx = Math.min(T.armRx - 0.32, -0.85);
+        T.armLx = Math.min(T.armLx - 0.28, -0.72);
+        T.armLz += 0.18; T.armRz -= 0.18;
+      } else {
+        T.legL = 0.24; T.legR = -0.24;
+        T.armRx = T.armRx + 0.12;
+        T.armLx = T.armLx + 0.12;
+        T.armLz += 0.38; T.armRz -= 0.38;
       }
-      T.lean = 0.05;
+      T.lean = 0.06;
       T.bodyY = 0;
     }
 
-    const carry = this.carrying || this.installT > 0;
     if (carry) {
+      T.armLy = 0; T.armRy = 0;
+      T.handLx = 0; T.handLz = 0; T.handRx = 0; T.handRz = 0;
+      T.twist = 0; T.headY = 0; T.bodyRoll = sw * 0.02;
       if (this.installT > 0) {
         const w = Math.sin(this.time * 18) * 0.15;
         T.armLx = -1.5 + w; T.armRx = -1.5 - w; T.armLz = -0.15; T.armRz = 0.15;
@@ -2269,120 +2527,270 @@ export class Player {
       }
     }
 
+    // 3. Animasi Serangan 3-Fase (Anticipation -> Snap Strike -> Follow-Through & Recovery) + Upper-Body Aim Stabilization!
     let snap = false;
     if (!carry && this.attackT < 1) {
-      snap = true;
       const t = this.attackT;
-      const s = Math.sin(t * Math.PI);
+      snap = t < 0.62;
       switch (this.attackStyle) {
         case 'assassin': {
+          // Tebasan silang lincah bergantian Kiri/Kanan dengan putaran pinggang & flick pergelangan
           const sign = this.attackSide ? 1 : -1;
-          const ax = -2.4 + t * 2.8;
-          const az = sign * (0.9 - t * 1.6);
-          if (this.attackSide) { T.armLx = ax; T.armLz = az; } else { T.armRx = ax; T.armRz = az; }
-          T.twist = -sign * 0.45 * s;
-          T.lean = 0.15;
+          let ax, az, wFlick, tw;
+          if (t < 0.22) {
+            const u = smooth01(t / 0.22);
+            ax = THREE.MathUtils.lerp(baseRx, -2.35, u);
+            az = sign * THREE.MathUtils.lerp(0.22, 0.92, u);
+            wFlick = -0.35 * u;
+            tw = sign * 0.28 * u;
+          } else if (t < 0.62) {
+            const u = easeOutCubic((t - 0.22) / 0.40);
+            ax = THREE.MathUtils.lerp(-2.35, 0.35, u);
+            az = sign * THREE.MathUtils.lerp(0.92, -0.68, u);
+            wFlick = THREE.MathUtils.lerp(-0.35, 0.55, u);
+            tw = THREE.MathUtils.lerp(sign * 0.28, -sign * 0.52, u);
+          } else {
+            const u = smooth01((t - 0.62) / 0.38);
+            ax = THREE.MathUtils.lerp(0.35, baseRx, u);
+            az = THREE.MathUtils.lerp(-sign * 0.68, sign * 0.22, u);
+            wFlick = THREE.MathUtils.lerp(0.55, baseHRx, u);
+            tw = THREE.MathUtils.lerp(-sign * 0.52, idl.twist, u);
+          }
+          if (this.attackSide) {
+            T.armLx = ax; T.armLz = az; T.handLx = wFlick;
+            T.armRx = 0.25; T.armRz = -0.35; // off-hand counter-balance
+          } else {
+            T.armRx = ax; T.armRz = az; T.handRx = wFlick;
+            T.armLx = 0.25; T.armLz = 0.35;
+          }
+          T.twist = tw;
+          T.headY = -tw * 0.85;
+          T.lean = 0.16 + Math.sin(t * Math.PI) * 0.08;
           break;
         }
-        case 'marksman':
-          T.armRx = -1.55 - 0.4 * Math.max(0, 1 - t * 3);
-          T.armRz = 0;
-          T.armLx = -1.4;
-          T.armLz = -0.55;
-          T.lean = -0.06 * s;
+        case 'marksman': {
+          // Recoil kickback taktis 2 tangan yang tajam lalu pulih mulus ke bidikan bahu!
+          const kick = t < 0.18 ? easeOutCubic(t / 0.18) : (1 - smooth01((t - 0.18) / 0.82));
+          T.armRx = -1.52 - 0.34 * kick;
+          T.armRz = 0.04;
+          T.armRy = 0.14;
+          T.armLx = -1.36 - 0.18 * kick;
+          T.armLz = -0.52;
+          T.armLy = -0.24;
+          T.handRx = 0.05 + 0.22 * kick;
+          T.handLx = 0.04 + 0.10 * kick;
+          T.twist = 0.24;
+          T.headY = -0.24;
+          T.lean = -0.09 * kick;
           break;
+        }
         case 'guardian': {
-          const ax = t < 0.35
-            ? THREE.MathUtils.lerp(this.restR, -2.85, t / 0.35)
-            : THREE.MathUtils.lerp(-2.85, -1.25, Math.min(1, (t - 0.35) / 0.25));
-          T.armRx = ax;
-          T.lean = t < 0.35 ? -0.12 : 0.22 * s;
-          T.armLx = -0.35 * s;
+          // Hantaman Mjolnir penuh bobot: Wind-up tinggi -> Thunder Slam -> Hentakan bahu & recovery!
+          if (t < 0.32) {
+            const u = easeInOutQuad(t / 0.32);
+            T.armRx = THREE.MathUtils.lerp(baseRx, -2.90, u);
+            T.armRz = THREE.MathUtils.lerp(baseRz, -0.32, u);
+            T.handRx = THREE.MathUtils.lerp(baseHRx, -0.45, u);
+            T.armLx = THREE.MathUtils.lerp(baseLx, -0.65, u);
+            T.twist = THREE.MathUtils.lerp(idl.twist, -0.38, u);
+            T.lean = THREE.MathUtils.lerp(0.04, -0.16, u);
+          } else if (t < 0.58) {
+            const u = easeOutCubic((t - 0.32) / 0.26);
+            T.armRx = THREE.MathUtils.lerp(-2.90, -0.82, u);
+            T.armRz = THREE.MathUtils.lerp(-0.32, 0.12, u);
+            T.handRx = THREE.MathUtils.lerp(-0.45, 0.38, u);
+            T.armLx = THREE.MathUtils.lerp(-0.65, 0.35, u);
+            T.twist = THREE.MathUtils.lerp(-0.38, 0.44, u);
+            T.lean = THREE.MathUtils.lerp(-0.16, 0.26, u);
+          } else {
+            const u = smooth01((t - 0.58) / 0.42);
+            T.armRx = THREE.MathUtils.lerp(-0.82, baseRx, u);
+            T.armRz = THREE.MathUtils.lerp(0.12, baseRz, u);
+            T.handRx = THREE.MathUtils.lerp(0.38, baseHRx, u);
+            T.armLx = THREE.MathUtils.lerp(0.35, baseLx, u);
+            T.twist = THREE.MathUtils.lerp(0.44, idl.twist, u);
+            T.lean = THREE.MathUtils.lerp(0.26, idl.lean, u);
+          }
+          T.headY = -T.twist * 0.85;
           break;
         }
         case 'sword': {
-          // Pose lempar rantai Blades of Chaos (tangan melontar ke depan bergantian)
+          // Lemparan rantai Blades of Chaos ala God of War (tarik bahu -> lontaran keras -> recoil rantai)
           const sign = this.attackSide ? 1 : -1;
-          const throwArm = -1.75 + Math.sin(t * Math.PI) * -0.35;
-          if (this.attackSide) {
-            T.armLx = throwArm;
-            T.armLz = 0.35 * s;
+          let throwArm, az, tw, ln;
+          if (t < 0.20) {
+            const u = smooth01(t / 0.20);
+            throwArm = THREE.MathUtils.lerp(baseRx, -0.35, u);
+            az = sign * THREE.MathUtils.lerp(0.34, 0.72, u);
+            tw = sign * 0.36 * u;
+            ln = -0.05 * u;
+          } else if (t < 0.60) {
+            const u = easeOutCubic((t - 0.20) / 0.40);
+            throwArm = THREE.MathUtils.lerp(-0.35, -1.92, u);
+            az = sign * THREE.MathUtils.lerp(0.72, -0.18, u);
+            tw = THREE.MathUtils.lerp(sign * 0.36, -sign * 0.56, u);
+            ln = THREE.MathUtils.lerp(-0.05, 0.24, u);
           } else {
-            T.armRx = throwArm;
-            T.armRz = -0.35 * s;
+            const u = smooth01((t - 0.60) / 0.40);
+            throwArm = THREE.MathUtils.lerp(-1.92, baseRx, u);
+            az = THREE.MathUtils.lerp(-sign * 0.18, sign * 0.34, u);
+            tw = THREE.MathUtils.lerp(-sign * 0.56, idl.twist, u);
+            ln = THREE.MathUtils.lerp(0.24, idl.lean, u);
           }
-          T.twist = -sign * 0.5 * s;
-          T.lean = 0.22 * s;
+          if (this.attackSide) {
+            T.armLx = throwArm; T.armLz = az; T.handLx = -0.25;
+            T.armRx = 0.28; T.armRz = -0.52;
+          } else {
+            T.armRx = throwArm; T.armRz = az; T.handRx = -0.25;
+            T.armLx = 0.28; T.armLz = 0.52;
+          }
+          T.twist = tw;
+          T.headY = -tw * 0.85;
+          T.lean = ln;
           break;
         }
-        case 'rpg':
-          T.armRx = -1.65 - 0.35 * Math.max(0, 1 - t * 2.5);
-          T.armRz = -0.05;
-          T.armLx = -1.35;
-          T.armLz = -0.45;
-          T.lean = -0.14 * s;
+        case 'rpg': {
+          // Hentakan berat peluncur roket over-shoulder (backblast recoil -> recovery mantap!)
+          const kick = t < 0.20 ? easeOutCubic(t / 0.20) : (1 - smooth01((t - 0.20) / 0.80));
+          T.armRx = -1.56 - 0.38 * kick;
+          T.armRz = -0.10;
+          T.armRy = 0.12;
+          T.armLx = -1.34 - 0.22 * kick;
+          T.armLz = -0.52;
+          T.armLy = -0.26;
+          T.handRx = 0.04 + 0.24 * kick;
+          T.twist = 0.28;
+          T.headY = -0.26;
+          T.bodyRoll = 0.06 + 0.05 * kick;
+          T.lean = -0.20 * kick;
           break;
-        case 'cyclops':
-          // Pose ikonik Cyclops X-Men: tangan kanan menyentuh tombol kacamata visor saat menembakkan laser!
-          T.armRx = -2.15;
-          T.armRz = 0.42;
-          T.armLx = -0.35;
-          T.lean = -0.08 * s;
+        }
+        case 'cyclops': {
+          // Pose ikonik Cyclops: tangan kanan mantap menekan tombol visor + head-brace menahan tekanan sinar optik!
+          const hold = t < 0.18 ? easeOutCubic(t / 0.18) : (t < 0.72 ? 1 : (1 - smooth01((t - 0.72) / 0.28)));
+          T.armRx = THREE.MathUtils.lerp(baseRx, -2.08, hold);
+          T.armRz = THREE.MathUtils.lerp(baseRz, 0.44, hold);
+          T.handRx = 0.26 * hold;
+          T.armLx = THREE.MathUtils.lerp(baseLx, 0.22, hold);
+          T.armLz = THREE.MathUtils.lerp(baseLz, 0.34, hold);
+          T.twist = 0.14 * hold;
+          T.headY = -0.14 * hold;
+          T.headX = -0.07 * hold;
+          T.lean = -0.11 * hold;
           break;
+        }
         case 'hacker':
-        default:
-          T.armRx = -0.35 - 1.3 * s;
-          T.armRz = -0.1;
-          T.lean = 0.08 * s;
+        default: {
+          // Ayunan tongkat sihir cyber: tarik singkat -> dorongan energi presisi -> pulih melingkar
+          const cast = t < 0.22 ? -0.35 * smooth01(t / 0.22) : (t < 0.58 ? easeOutCubic((t - 0.22) / 0.36) : (1 - smooth01((t - 0.58) / 0.42)));
+          T.armRx = -0.82 - 0.92 * Math.max(0, cast) + 0.28 * Math.max(0, -cast);
+          T.armRz = -0.14 + 0.12 * cast;
+          T.handRx = -0.36 + 0.48 * Math.max(0, cast);
+          T.armLx = -0.58 - 0.25 * Math.max(0, cast);
+          T.twist = 0.24 * cast;
+          T.headY = -T.twist * 0.82;
+          T.lean = 0.10 * Math.max(0, cast);
           break;
+        }
       }
-    } else if (!carry && this.aimHold > 0 && this.attackStyle === 'marksman') {
-      T.armRx = -1.55; T.armRz = 0; T.armLx = -1.4; T.armLz = -0.55;
-    }
-    if (!carry && this.guardPose > 0) { T.armRx = -1.9; T.armRz = -0.25; }
-    if (this.flinchT > 0) {
-      const fl = this.flinchT / 0.25;
-      T.lean -= 0.4 * fl;
-      T.headX = -0.3 * fl;
+    } else if (!carry && this.aimHold > 0) {
+      // Upper-body aim stabilization selama jeda tembakan (tanpa tangan turun-naik kaku!)
+      const aimFade = smooth01(Math.min(1, this.aimHold * 3.0));
+      if (this.attackStyle === 'marksman') {
+        T.armRx = THREE.MathUtils.lerp(T.armRx, -1.52 + sw * 0.04, aimFade);
+        T.armRz = THREE.MathUtils.lerp(T.armRz, 0.04, aimFade);
+        T.armRy = THREE.MathUtils.lerp(T.armRy, 0.14, aimFade);
+        T.armLx = THREE.MathUtils.lerp(T.armLx, -1.36 + sw * 0.04, aimFade);
+        T.armLz = THREE.MathUtils.lerp(T.armLz, -0.52, aimFade);
+        T.armLy = THREE.MathUtils.lerp(T.armLy, -0.24, aimFade);
+        T.handRx = THREE.MathUtils.lerp(T.handRx, 0.05, aimFade);
+        T.twist = THREE.MathUtils.lerp(T.twist, 0.24, aimFade);
+        T.headY = -T.twist * 0.85;
+      } else if (this.attackStyle === 'rpg') {
+        T.armRx = THREE.MathUtils.lerp(T.armRx, -1.56 + sw * 0.03, aimFade);
+        T.armRz = THREE.MathUtils.lerp(T.armRz, -0.10, aimFade);
+        T.armRy = THREE.MathUtils.lerp(T.armRy, 0.12, aimFade);
+        T.armLx = THREE.MathUtils.lerp(T.armLx, -1.34 + sw * 0.03, aimFade);
+        T.armLz = THREE.MathUtils.lerp(T.armLz, -0.52, aimFade);
+        T.armLy = THREE.MathUtils.lerp(T.armLy, -0.26, aimFade);
+        T.handRx = THREE.MathUtils.lerp(T.handRx, 0.04, aimFade);
+        T.twist = THREE.MathUtils.lerp(T.twist, 0.28, aimFade);
+        T.headY = -T.twist * 0.85;
+      } else if (this.attackStyle === 'cyclops') {
+        T.armRx = THREE.MathUtils.lerp(T.armRx, -2.06, aimFade);
+        T.armRz = THREE.MathUtils.lerp(T.armRz, 0.42, aimFade);
+        T.handRx = THREE.MathUtils.lerp(T.handRx, 0.24, aimFade);
+        T.twist = THREE.MathUtils.lerp(T.twist, 0.12, aimFade);
+        T.headY = -T.twist * 0.85;
+      }
     }
 
-    const k = 1 - Math.exp(-dt * 18);
-    const ka = snap ? Math.min(1, k * 2.5) : k;
+    if (!carry && this.guardPose > 0) {
+      T.armRx = -1.92;
+      T.armRz = -0.22;
+      T.handRx = -0.28;
+      T.twist = -0.18;
+      T.headY = 0.15;
+    }
+    if (this.flinchT > 0) {
+      const fl = smooth01(this.flinchT / 0.25);
+      T.lean -= 0.36 * fl;
+      T.headX = -0.28 * fl;
+    }
+
+    // 4. Multi-Zone Spring Damping terpisah (kaki, torso berbobot, lengan senjata, & pergelangan!)
+    const kLeg   = 1 - Math.exp(-dt * 17);
+    const kBody  = 1 - Math.exp(-dt * st.bodyRate);
+    const kArm   = 1 - Math.exp(-dt * (snap ? Math.min(34, st.armRate * 1.95) : st.armRate));
+    const kWrist = 1 - Math.exp(-dt * (snap ? 28 : 16));
     const C = this._c;
-    // Unrolled lerp (hindari for..in enumerasi properti objek tiap frame!)
-    C.legL  += (T.legL  - C.legL)  * k;
-    C.legR  += (T.legR  - C.legR)  * k;
-    C.armLx += (T.armLx - C.armLx) * ka;
-    C.armRx += (T.armRx - C.armRx) * ka;
-    C.armLz += (T.armLz - C.armLz) * ka;
-    C.armRz += (T.armRz - C.armRz) * ka;
-    C.twist += (T.twist - C.twist) * k;
-    C.headX += (T.headX - C.headX) * k;
-    C.lean  += (T.lean  - C.lean)  * k;
-    C.bodyY += (T.bodyY - C.bodyY) * k;
+
+    // Unrolled lerp (zero-GC, tanpa for..in tiap frame!)
+    C.legL     += (T.legL     - C.legL)     * kLeg;
+    C.legR     += (T.legR     - C.legR)     * kLeg;
+    C.armLx    += (T.armLx    - C.armLx)    * kArm;
+    C.armRx    += (T.armRx    - C.armRx)    * kArm;
+    C.armLy    += (T.armLy    - C.armLy)    * kArm;
+    C.armRy    += (T.armRy    - C.armRy)    * kArm;
+    C.armLz    += (T.armLz    - C.armLz)    * kArm;
+    C.armRz    += (T.armRz    - C.armRz)    * kArm;
+    C.handLx   += (T.handLx   - C.handLx)   * kWrist;
+    C.handLz   += (T.handLz   - C.handLz)   * kWrist;
+    C.handRx   += (T.handRx   - C.handRx)   * kWrist;
+    C.handRz   += (T.handRz   - C.handRz)   * kWrist;
+    C.twist    += (T.twist    - C.twist)    * kBody;
+    C.headX    += (T.headX    - C.headX)    * kBody;
+    C.headY    += (T.headY    - C.headY)    * kBody;
+    C.lean     += (T.lean     - C.lean)     * kBody;
+    C.bodyRoll += (T.bodyRoll - C.bodyRoll) * kBody;
+    C.bodyY    += (T.bodyY    - C.bodyY)    * kBody;
+
     this.legL.rotation.x = C.legL;
     this.legR.rotation.x = C.legR;
-    this.armL.rotation.x = C.armLx;
-    this.armR.rotation.x = C.armRx;
-    this.armL.rotation.z = C.armLz;
-    this.armR.rotation.z = C.armRz;
+    this.armL.rotation.set(C.armLx, C.armLy, C.armLz);
+    this.armR.rotation.set(C.armRx, C.armRy, C.armRz);
+    this.handL.rotation.set(C.handLx, 0, C.handLz);
+    this.handR.rotation.set(C.handRx, 0, C.handRz);
     if (this.doubleFlipT > 0) {
       // Putaran salto keren saat Sword Double Jump di udara!
       const p = 1 - this.doubleFlipT / 0.42;
       this.body.rotation.x = p * Math.PI * 2;
+      this.body.rotation.z = 0;
     } else {
       this.body.rotation.x = C.lean;
+      this.body.rotation.z = C.bodyRoll;
     }
     this.body.rotation.y = C.twist;
     this.body.position.y = C.bodyY;
     this.headPivot.rotation.x = C.headX;
+    this.headPivot.rotation.y = C.headY;
     if (this.jawPivot) {
       const jawOpen = this.flinchT > 0
         ? 0.35
         : (this.attackT < 1 ? 0.22 * Math.sin(this.attackT * Math.PI) : Math.max(0, Math.sin(this.time * 6) * 0.05 + (hs > 1 ? 0.08 : 0)));
       this.jawPivot.rotation.x = jawOpen;
     }
-    this.body.scale.y = this.landT > 0 ? 1 - 0.1 * (this.landT / 0.15) : 1;
+    this.body.scale.y = this.landT > 0 ? 1 - st.landSquash * smooth01(this.landT / 0.15) : 1;
 
     // Animasi aksesori Katalog Skin (Halo emas, Chakra Kurama, pecahan logam Magneto, Chidori, jubah!)
     if (this.skinAnim) {
@@ -2395,6 +2803,11 @@ export class Player {
       if (this.skinAnim.cape) {
         this.skinAnim.cape.rotation.x = 0.16 + Math.min(0.42, hs * 0.04) + Math.sin(this.time * 7) * 0.06;
       }
+    }
+    if (this.medievalCape && this.medievalCape.visible) {
+      const airLift = !this.onGround && !this.inWater ? 0.28 : 0;
+      const targetCape = 0.08 + Math.min(0.48, hs * 0.044) + airLift + Math.sin(this.time * (5.2 + hs * 0.35)) * (0.04 + Math.min(0.06, hs * 0.005));
+      this.medievalCape.rotation.x += (targetCape - this.medievalCape.rotation.x) * Math.min(1, dt * 10);
     }
 
     // kilatan saat terkena hit (diterapkan ke seluruh armor PBR Viking High-Poly!)

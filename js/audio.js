@@ -6,7 +6,8 @@ const midi = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const MUSIC = {
   hub: { bpm: 84, vol: 0.9 },
   dungeon: { bpm: 108, vol: 0.85 },
-  boss: { bpm: 150, vol: 0.85 }
+  boss: { bpm: 150, vol: 0.85 },
+  special_boss: { bpm: 136, vol: 0.95 }
 };
 
 export class AudioSys {
@@ -384,6 +385,20 @@ export class AudioSys {
     this.noise({ dur: 1.1, vol: 0.16, filter: 'bandpass', freq: 200, freqEnd: 3200, q: 2, attack: 0.2 });
     this.tone({ type: 'sawtooth', freq: 70, freqEnd: 700, dur: 1.0, vol: 0.05, filter: 'lowpass', filterFreq: 1500, attack: 0.1 });
     this.tone({ type: 'sine', freq: 300, freqEnd: 1200, dur: 0.9, vol: 0.05, attack: 0.3 });
+  }
+  bossPortal() {
+    // Stinger sinematik Triple-A saat memasuki portal Special Boss / Final Boss!
+    // 1) Sub-bass BRAAAM impact + gong logam megah
+    this.tone({ type: 'sine', freq: 92, freqEnd: 32, dur: 1.5, vol: 0.28, attack: 0.02, wet: true });
+    this.tone({ type: 'sawtooth', freq: midi(38), dur: 1.45, vol: 0.11, attack: 0.06, filter: 'lowpass', filterFreq: 420, dist: 'soft', wet: true });
+    this.tone({ type: 'sawtooth', freq: midi(45), dur: 1.35, vol: 0.08, attack: 0.10, filter: 'lowpass', filterFreq: 680, wet: true });
+    this.metalRing([146.8, 220, 329.6, 587.3, 880], 1.65, 0.075, 0.04, true);
+    // 2) Swell orkestra paduan suara (choir/brass swell) masuk ke arena boss
+    const chord = [50, 53, 57, 62, 69]; // D minor megah
+    for (let i = 0; i < chord.length; i++) {
+      this.tone({ type: 'triangle', freq: midi(chord[i]), dur: 1.6, vol: 0.042, delay: 0.18 + i * 0.04, attack: 0.38, filter: 'lowpass', filterFreq: 1450, wet: true });
+    }
+    this.noise({ dur: 1.25, vol: 0.14, filter: 'bandpass', freq: 180, freqEnd: 2600, q: 1.8, attack: 0.25, wet: true });
   }
   roleSelect(role) {
     // Efek suara autentik khas saat mengambil / menghunus masing-masing senjata di Dojo!
@@ -867,6 +882,68 @@ export class AudioSys {
         this.tone({ type: 'square', freq: midi(r + 12 + q), at: t, dur: sd * 1.6, vol: 0.022, dest: M, filter: 'lowpass', filterFreq: 2400 });
       }
       if (s === 0) for (const q of qual[bar]) this.tone({ type: 'sawtooth', freq: midi(r + q), at: t, dur: 0.3, vol: 0.022, dest: M, filter: 'lowpass', filterFreq: 1500 });
+    } else if (mode === 'special_boss') {
+      // BGM Orkestra Epik Bergaya Boss Triple-A (8-bar D Minor / Phrygian: Taiko, Brass, Cathedral Choir, & Strings Ostinato!)
+      const bar8 = Math.floor(step / 16) % 8;
+      const roots = [38, 38, 34, 36, 38, 41, 34, 33]; // D2, D2, Bb1, C2, D2, F2, Bb1, A1
+      const chords = [
+        [0, 3, 7, 12], [0, 3, 7, 10], [0, 4, 7, 12], [0, 4, 7, 12],
+        [0, 3, 7, 12], [0, 4, 7, 12], [0, 4, 7, 12], [0, 4, 7, 10]
+      ];
+      const r = roots[bar8];
+      const ch = chords[bar8];
+
+      // 1) Perkusi Perang Taiko & Timpani berat (pola sinematik menggelegar)
+      if (s === 0 || s === 6 || s === 8 || s === 12 || (bar8 % 2 === 1 && s === 14)) {
+        const accent = s === 0 ? 1.0 : (s === 8 ? 0.85 : 0.65);
+        this.tone({ type: 'sine', freq: 120, freqEnd: 36, at: t, dur: 0.24, vol: 0.26 * accent, dest: M });
+        this.tone({ type: 'triangle', freq: midi(r), freqEnd: midi(r - 3), at: t, dur: 0.22, vol: 0.11 * accent, dest: M, filter: 'lowpass', filterFreq: 380 });
+      }
+      if (s === 4 || s === 12) {
+        this.noise({ at: t, dur: 0.15, vol: 0.085, filter: 'bandpass', freq: 1450, q: 1.2, dest: M, wet: true });
+      }
+      if (s === 15 && (bar8 === 3 || bar8 === 7)) {
+        this.noise({ at: t, dur: 0.26, vol: 0.075, filter: 'highpass', freq: 4200, dest: M, wet: true });
+      }
+
+      // 2) Low Brass (Trombone / French Horn BRAAAM di awal bar & swell di ketukan 10)
+      if (s === 0) {
+        this.tone({ type: 'sawtooth', freq: midi(r), at: t, dur: sd * 14, vol: 0.052, attack: 0.08, dest: M, filter: 'lowpass', filterFreq: 520, wet: true });
+        this.tone({ type: 'sawtooth', freq: midi(r + 12), at: t, dur: sd * 12, vol: 0.036, attack: 0.14, dest: M, filter: 'lowpass', filterFreq: 980, wet: true });
+        // 3) Cathedral Choir Pad (akor minor megah bergema)
+        for (let ci = 0; ci < ch.length; ci++) {
+          this.tone({ type: 'triangle', freq: midi(r + 24 + ch[ci]), at: t, dur: sd * 15.5, vol: 0.022, attack: 0.35, dest: M, filter: 'lowpass', filterFreq: 1250, wet: true });
+        }
+      }
+      if (s === 10 && bar8 % 2 === 1) {
+        this.tone({ type: 'sawtooth', freq: midi(r + 19), at: t, dur: sd * 5.5, vol: 0.032, attack: 0.12, dest: M, filter: 'lowpass', filterFreq: 1350, wet: true });
+      }
+
+      // 4) Strings Ostinato 16th-note yang tegang & agresif
+      const ostPat = [0, 2, 1, 3, 0, 2, 3, 1];
+      const ostNote = ch[ostPat[(s >> 1) % 8]];
+      this.tone({
+        type: 'sawtooth',
+        freq: midi(r + 12 + ostNote + (s % 2 === 1 ? 12 : 0)),
+        at: t,
+        dur: sd * 0.85,
+        vol: s % 2 === 0 ? 0.026 : 0.015,
+        dest: M,
+        filter: 'lowpass',
+        filterFreq: s % 4 === 0 ? 2200 : 1450
+      });
+
+      // 5) Melodi Lead Heroik / Tragis di paruh kedua (bar 4..7)
+      if (bar8 >= 4 && s % 4 === 0) {
+        const leadBars = [
+          [74, 77, 76, 74], // D5 F5 E5 D5
+          [77, 79, 81, 77], // F5 G5 A5 F5
+          [82, 81, 79, 77], // Bb5 A5 G5 F5
+          [76, 77, 76, 73]  // E5 F5 E5 C#5 (Phrygian tension -> D)
+        ];
+        const note = leadBars[bar8 - 4][(s / 4) % 4];
+        this.tone({ type: 'sawtooth', freq: midi(note), at: t, dur: sd * 3.6, vol: 0.028, attack: 0.05, dest: M, filter: 'lowpass', filterFreq: 2100, wet: true });
+      }
     }
   }
 }

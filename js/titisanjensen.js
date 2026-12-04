@@ -232,7 +232,8 @@ export class OpenWorldJensenBoss {
 
     this.game.audio.bossRoar();
     if (this.game.audio.warHorn) this.game.audio.warHorn(0.06);
-    this.game.audio.setMusic('boss');
+    this.game.audio.bossPortal();
+    this.game.audio.setMusic('special_boss');
     this.game.camRig.shake(0.65);
     this.game.combat.spawnShockwave(new THREE.Vector3(this.pos.x, this.deckY + 0.15, this.pos.z), 15, this.accentHex, 0.55);
     this.game.combat.spawnBurst(new THREE.Vector3(this.pos.x, this.pos.y + 3.5, this.pos.z), this.accentHex, 32, 11, 1.05, 6);

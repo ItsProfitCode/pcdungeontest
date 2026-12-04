@@ -1882,7 +1882,7 @@ class Game {
   async enterFinalBoss(returnHubPos, islandName = 'Pulau Luar') {
     if (this.transitioning) return;
     this.transitioning = true;
-    this.audio.portal();
+    this.audio.bossPortal();
     if (this.audio.warHorn) this.audio.warHorn(0.08);
     this.ui.setPrompt(null);
     if (this.coop.active) this.ui.setP2Prompt(null);
@@ -1908,7 +1908,7 @@ class Game {
     this.combat.resetForRole(this.data.role);
     this.camRig.snapBehind(this.finalBossMap.spawnYaw, 0.22);
     this._syncPlayer2At(this.finalBossMap.spawn, this.finalBossMap.spawnYaw);
-    this.audio.setMusic('boss');
+    this.audio.setMusic('special_boss');
     this.ui.setObjective('FINAL BOSS RAGNAROK — Kalahkan MALAKOR (4 Fase)! Hindari meteor, berlindung di balik Pilar Obsidian dari sinar laser, & LOMPAT [Spasi] melewati cincin merah!');
 
     await this.ui.fadeTo(0, 380);
@@ -2014,7 +2014,7 @@ class Game {
     if (this.transitioning) return;
     const isExt = difficulty === 'extreme';
     this.transitioning = true;
-    this.audio.portal();
+    this.audio.bossPortal();
     this.ui.setPrompt(null);
     this.ui.hideBubble();
     this.dialog.open = false;
@@ -2044,7 +2044,7 @@ class Game {
     this.combat.resetForRole(this.data.role);
     this.camRig.snapBehind(this.dungeon.spawnYaw, 0.22);
     this._syncPlayer2At(this.dungeon.spawn, this.dungeon.spawnYaw);
-    this.audio.setMusic('boss');
+    this.audio.setMusic('special_boss');
 
     await this.ui.fadeTo(0, 380);
     this.transitioning = false;
@@ -2514,6 +2514,7 @@ class Game {
 
     if (this.state === 'menu') {
       this.hub.update(dt, this);
+      this.ui.updateGamepadUI(this.input, dt);
       if (this.ui.isVisible('coop-modal')) {
         this._refreshCoopPadStatus();
         if (this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB')) {
@@ -2523,8 +2524,9 @@ class Game {
         this.ui.el['btn-load-close'].click();
       } else if (this.ui.isVisible('newsave-modal') && this.input.wasPressed('GamepadB')) {
         this.ui.el['btn-newsave-cancel'].click();
-      } else if (this.ui.isVisible('menu') && this.input.activeDevice !== 'kbm' && (this.input.wasPressed('Space') || this.input.wasPressed('Escape'))) {
-        // Tombol A / Cross atau Start / Options pada controller bisa langsung masuk dari menu utama
+      } else if (this.ui.isVisible('controls-panel') && (this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB'))) {
+        this.ui.el['btn-controls-close'].click();
+      } else if (this.ui.isVisible('menu') && this.input.activeDevice !== 'kbm' && this.input.wasPressed('GamepadStart')) {
         const targetBtn = SaveSystem.exists() ? this.ui.el['btn-continue'] : this.ui.el['btn-start'];
         if (targetBtn && !targetBtn.classList.contains('hidden')) targetBtn.click();
       }
@@ -2553,6 +2555,7 @@ class Game {
     }
 
     if (this.state === 'paused') {
+      this.ui.updateGamepadUI(this.input, dt);
       if ((this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB')) && !this.ui.isVisible('controls-panel')) this.resumeGame();
       else if (this.input.wasPressed('GamepadB') && this.ui.isVisible('controls-panel')) this.ui.el['btn-controls-close'].click();
       // Skip render 60 FPS saat game jeda penuh (0% beban GPU idle; render 1x saat masuk pause atau resize!)
@@ -2563,6 +2566,7 @@ class Game {
     }
 
     if (this.state === 'modal') {
+      this.ui.updateGamepadUI(this.input, dt);
       if (this.input.wasPressed('KeyI') && this.ui.isVisible('inv-modal')) this.closeModals();
       else if (this.input.wasPressed('KeyK') && this.ui.isVisible('skin-modal')) this.closeModals();
       else if ((this.input.wasPressed('Escape') || this.input.wasPressed('GamepadB')) && (this.ui.isVisible('inv-modal') || this.ui.isVisible('armory-modal') || this.ui.isVisible('gen-modal') || this.ui.isVisible('skin-modal'))) this.closeModals();
@@ -2594,6 +2598,7 @@ class Game {
     }
 
     if (this.state === 'playing') {
+      if (this.ui._gpFocusEl) this.ui.clearGamepadFocus();
       this._updatePlaying(dt);
       // Adaptive 60 FPS Dynamic Resolution Scaler (otomatis jaga 60 FPS di GPU apapun!)
       if (dt > 0.001 && dt < 0.1) {

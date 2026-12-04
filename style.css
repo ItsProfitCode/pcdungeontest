@@ -1679,3 +1679,12 @@ body.coop-active #lock-hint { left: 25%; max-width: 44vw; text-align: center; fo
 @media (max-width: 760px) {
   .coop-top-row, .coop-grid { grid-template-columns: 1fr; }
 }
+
+/* Sorotan fokus navigasi Controller (Xbox / PlayStation) di seluruh Menu & Modal UI */
+.gp-focus {
+  outline: 3px solid #fbbf24 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.32), 0 0 18px rgba(251, 191, 36, 0.55) !important;
+  position: relative;
+  z-index: 4;
+}

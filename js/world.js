@@ -11,6 +11,7 @@ import { buildWeapon, disposeTree } from './player.js';
 import { PCBuildStation } from './pcbuild.js';
 import { OpenWorldChineseDragon } from './chinesedragon.js';
 import { OpenWorldJensenBoss } from './titisanjensen.js';
+import { OpenWorldBlackDragon } from './blackdragon.js';
 
 export function spawnBambooForestFromGLB(parentGroup, placements, fallbackGroup = null) {
   if (!parentGroup || !placements || placements.length === 0) return;
@@ -1440,9 +1441,13 @@ export class HubWorld {
       seaY: -1.55,
       swimY: -2.28,
       shoreZ: -51.4,
+      landMinX: -85.5,
+      landMaxX: 85.5,
+      landMaxZ: 85.5,
       minX: -410,
       maxX: 410,
-      minZ: -355
+      minZ: -380,
+      maxZ: 240
     };
     this.quality = 'fhd';
     this.mats = this._makeMaterials();
@@ -1855,12 +1860,11 @@ export class HubWorld {
     addRoad(14, 12, 30.5, 26.5, 0.035);    // Halaman Special Portal Magma Volcano
     addRoad(14, 16, 0, 32.75, 0.035);      // Halaman Special Portal F1 Grand Prix Museum (z=24.75..40.75)
 
-    // Cakrawala 360° dibiarkan terbuka bersih agar pegunungan & awan langit anime (assets/sky_anime.jpg) tampil penuh!
-
-    // Batas jelajah daratan sisi selatan, barat, & timur (sisi utara z = -51 terbuka penuh ke bebatuan karang yang bisa diloncati & lautan berenang!)
-    this.addColliderBox(-87, 0, 85, 87, 12, 87);
-    this.addColliderBox(-87, 0, -52, -85, 12, 87);
-    this.addColliderBox(85, 0, -52, 87, 12, 87);
+    // Cakrawala 360° & seluruh tepi daratan terbuka penuh (tanpa invisible wall) agar pemain bisa mengakses keseluruhan map,
+    // menjelajah pesisir selatan/barat/timur, berenang bebas ke seluruh pulau, atau terbang dengan helikopter!
+    this._addIslandShoreRocks(0, 84, 8, 5, 0.05);
+    this._addIslandShoreRocks(-84, 15, 8, 5, 0.05);
+    this._addIslandShoreRocks(84, 15, 8, 5, 0.05);
   }
 
   _buildCloudyMountains() {
@@ -3397,9 +3401,30 @@ export class HubWorld {
     pierFoam.position.y = -1.46;
     pierG.add(pierFoam);
 
-    // Collider lantai walkable Pelataran Kastil + bebatuan pantai yang bisa diloncati ke laut!
+    // Collider lantai walkable Pelataran Kastil + Jembatan Batu penghubung & Pelataran Utama Pulau Kastil Stronghold!
+    // Membuat seluruh Pulau Kastil Stronghold (-92, -124) 100% bisa diakses & dijelajahi pemain!
     this.addColliderBox(pierX - 13.6, -1.8, pierZ - 13.6, pierX + 13.6, DECK_Y, pierZ + 13.6);
     this._addIslandShoreRocks(pierX, pierZ, 14.0, 8, DECK_Y);
+
+    // Lantai & halaman walkable Pulau Kastil Stronghold (-92, -124) + bebatuan pantai agar bisa naik dari laut
+    const castleDeck = new THREE.Mesh(new THREE.CylinderGeometry(28.5, 31.0, 0.6, 28), m.islandFloor);
+    castleDeck.position.set(castleX, DECK_Y - 0.35, castleZ);
+    castleDeck.receiveShadow = true;
+    this.group.add(castleDeck);
+    this.addColliderBox(castleX - 27.5, -1.8, castleZ - 27.5, castleX + 27.5, DECK_Y, castleZ + 27.5);
+    this._addIslandShoreRocks(castleX, castleZ, 28.0, 12, DECK_Y);
+
+    // Jembatan batu walkable menghubungkan Dermaga Helipad C (-60, -92) langsung ke Pulau Kastil (-92, -124)
+    for (let s = 0; s <= 6; s++) {
+      const f = s / 6;
+      const bx = pierX + (castleX - pierX) * f;
+      const bz = pierZ + (castleZ - pierZ) * f;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.55, 6.4), m.stone);
+      slab.position.set(bx, DECK_Y - 0.28, bz);
+      slab.receiveShadow = true;
+      this.group.add(slab);
+      this.addColliderBox(bx - 3.3, -1.6, bz - 3.3, bx + 3.3, DECK_Y, bz + 3.3);
+    }
 
     // Helipad C (Pulau Kastil Stronghold)
     const castlePad = new THREE.Vector3(pierX, DECK_Y, pierZ);
@@ -3600,101 +3625,25 @@ export class HubWorld {
       this.addColliderBox(dx + pxL - 1.1, DECK_Y, dz + pzL - 1.1, dx + pxL + 1.1, DECK_Y + 8.0, dz + pzL + 1.1);
     }
 
-    // MUAT MODEL 3D NAGA HITAM BERANIMASI (assets/black_dragon.fbx + dragon_albedo.jpg + dragon_normal.jpg)!
-    const dragonHolder = new THREE.Group();
-    dragonHolder.position.set(0, DECK_Y + 1.44, daisLocalZ);
-    g.add(dragonHolder);
-    this.blackDragonHolder = dragonHolder;
-    this.blackDragonWorldPos = new THREE.Vector3(dx, DECK_Y, dz + daisLocalZ);
-
-    const mgr = new THREE.LoadingManager();
-    const blankImg = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-    mgr.setURLModifier((url) => {
-      const u = String(url || '');
-      if (/Dragon_Bump_Col/i.test(u)) return 'assets/dragon_albedo.jpg';
-      if (/Dragon_Nor_mirror/i.test(u)) return 'assets/dragon_normal.jpg';
-      if (/Floor_/i.test(u)) return blankImg;
-      return u;
+    // SPECIAL BOSS NAGA HITAM 3D INTERAKTIF (assets/black_dragon.fbx -> OpenWorldBlackDragon)!
+    // Terhubung penuh ke CombatSys (7 senjata + Co-Op 2P), Boss HUD, Backsound Triple-A, & Cooldown Reward!
+    const blackDragonBoss = new OpenWorldBlackDragon(this.game, this.group, {
+      id: 'black_dragon_boss',
+      name: 'OBSIDIAN REX \u2022 BLACK DRAGON',
+      cx: dx,
+      cz: dz + daisLocalZ,
+      deckY: DECK_Y + 1.44,
+      arenaRadius: 24.0,
+      aggroRadius: 23.0,
+      leashRadius: 52.0,
+      anisotropy: anis
     });
-
-    const dragonAlbedo = tLoader.load('assets/dragon_albedo.jpg');
-    dragonAlbedo.colorSpace = THREE.SRGBColorSpace;
-    dragonAlbedo.anisotropy = anis;
-    const dragonNormal = tLoader.load('assets/dragon_normal.jpg');
-    dragonNormal.anisotropy = anis;
-
-    const fbxLoader = new FBXLoader(mgr);
-    fbxLoader.load(
-      'assets/black_dragon.fbx',
-      (fbx) => {
-        if (!dragonHolder.parent) {
-          disposeTree(fbx);
-          return;
-        }
-        // Hapus bidang lantai preview ("Plane") bawaan file FBX agar naga berdiri megah langsung di Podium Obsidian!
-        const toRemove = [];
-        fbx.traverse((obj) => {
-          if (obj.isMesh || obj.isSkinnedMesh) {
-            const nm = (obj.name || '').toLowerCase();
-            const mtName = obj.material && obj.material.name ? obj.material.name.toLowerCase() : '';
-            if (nm === 'plane' || mtName.includes('floor')) {
-              toRemove.push(obj);
-              return;
-            }
-            obj.frustumCulled = false;
-            obj.castShadow = false;
-            obj.receiveShadow = true;
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            const upgraded = mats.map(() => new THREE.MeshStandardMaterial({
-              map: dragonAlbedo,
-              normalMap: dragonNormal,
-              normalScale: new THREE.Vector2(1.15, 1.15),
-              color: 0xdad6e2,
-              emissive: 0x3a0c0c,
-              emissiveIntensity: 0.28,
-              roughness: 0.42,
-              metalness: 0.26,
-              side: THREE.DoubleSide
-            }));
-            obj.material = Array.isArray(obj.material) ? upgraded : upgraded[0];
-          }
-        });
-        for (const rm of toRemove) {
-          if (rm.parent) rm.parent.remove(rm);
-          if (rm.geometry) rm.geometry.dispose();
-        }
-
-        // Normalisasi skala Naga Hitam Raksasa (bentang 24 m!) tepat di atas podium menghadap Selatan (+Z)
-        fbx.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(fbx);
-        const size = new THREE.Vector3();
-        const center = new THREE.Vector3();
-        box.getSize(size);
-        box.getCenter(center);
-        const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-        const sc = 24.0 / maxDim;
-        fbx.scale.setScalar(sc);
-        fbx.position.set(-center.x * sc, -box.min.y * sc, -center.z * sc);
-        dragonHolder.add(fbx);
-
-        // Jalankan animasi idle skeletal bawaan Black Dragon FBX!
-        if (fbx.animations && fbx.animations.length > 0) {
-          const mixer = new THREE.AnimationMixer(fbx);
-          const action = mixer.clipAction(fbx.animations[0]);
-          action.setLoop(THREE.LoopRepeat, Infinity);
-          action.play();
-          this.dragonMixer = mixer;
-        }
-      },
-      undefined,
-      (err) => {
-        console.warn('[HubWorld] Gagal memuat assets/black_dragon.fbx:', err);
-      }
-    );
+    this.openWorldDragons.push(blackDragonBoss);
+    this.blackDragonBoss = blackDragonBoss;
 
     // Papan Landmark Raksasa di langit atas Pulau Naga Hitam (tampak jelas dari kejauhan di lautan!)
     const dragonBanner = makeLabelSprite(
-      ['PULAU SPESIAL • PULAU NAGA HITAM', 'Black Dragon Sanctuary', 'Berlayar dgn Kapal Selam / Terbang dgn Helikopter!'],
+      ['PULAU SPECIAL BOSS • PULAU NAGA HITAM', 'OBSIDIAN REX • Black Dragon Boss', 'Dekati podium untuk bertarung!'],
       { accent: '#ef4444', titleColor: '#b91c1c', lineHeight: 0.56 }
     );
     dragonBanner.position.set(0, 23.5, daisLocalZ);
@@ -4650,6 +4599,7 @@ export class HubWorld {
     if (Math.hypot(x - 16, z - (-206)) <= 27.0) return { landable: true, y: 0.25, zone: 'dragon' };
     if (Math.hypot(x - 76, z - (-106)) <= 20.5) return { landable: true, y: 0.25, zone: 'island2' };
     if (Math.hypot(x - (-60), z - (-92)) <= 13.5) return { landable: true, y: 0.25, zone: 'castle' };
+    if (Math.hypot(x - (-92), z - (-124)) <= 30.0) return { landable: true, y: 0.25, zone: 'castle_main' };
     if (this.extraIslands) {
       for (let i = 0; i < this.extraIslands.length; i++) {
         const ei = this.extraIslands[i];
@@ -6850,11 +6800,11 @@ export class HubWorld {
           h.vel.y += (vyTarget - h.vel.y) * Math.min(1, dt * 5.5);
 
           const pos = h.group.position;
-          pos.x = Math.max(-260, Math.min(260, pos.x + h.vel.x * dt));
-          pos.z = Math.max(-330, Math.min(115, pos.z + h.vel.z * dt));
+          pos.x = Math.max(-340, Math.min(340, pos.x + h.vel.x * dt));
+          pos.z = Math.max(-390, Math.min(220, pos.z + h.vel.z * dt));
           const land = this._getHeliLandInfo(pos.x, pos.z);
           const minY = land.y;
-          pos.y = Math.max(minY, Math.min(68, pos.y + h.vel.y * dt));
+          pos.y = Math.max(minY, Math.min(88, pos.y + h.vel.y * dt));
           if (pos.y <= minY + 0.01 && h.vel.y < 0) h.vel.y = 0;
 
           // Arahkan hidung helikopter mulus mengikuti arah terbang + kemiringan pitch & roll realistis!
@@ -7214,18 +7164,6 @@ export class HubWorld {
       this.castleCrystal.rotation.y += dt * 1.4;
       this.castleCrystal.position.y = 2.6 + Math.sin(t * 2.4) * 0.22;
     }
-    // Animasi Naga Hitam 3D + distance culling >135m (hemat skinning CPU & draw calls saat jauh di daratan Hub!)
-    const p1Pos = game && game.player ? game.player.pos : null;
-    let nearBlackDragon = true;
-    if (p1Pos && this.blackDragonWorldPos) {
-      const bdx = p1Pos.x - this.blackDragonWorldPos.x;
-      const bdz = p1Pos.z - this.blackDragonWorldPos.z;
-      nearBlackDragon = (bdx * bdx + bdz * bdz) <= 135 * 135;
-      if (this.blackDragonHolder) this.blackDragonHolder.visible = nearBlackDragon;
-    }
-    if (this.dragonMixer && nearBlackDragon) {
-      this.dragonMixer.update(dt);
-    }
     if (this.dragonAltarCrystal) {
       this.dragonAltarCrystal.rotation.y += dt * 1.85;
       this.dragonAltarCrystal.position.y = 2.7 + Math.sin(t * 2.9) * 0.24;
@@ -7258,6 +7196,7 @@ export class HubWorld {
       r.mesh.scale.setScalar(0.6 + f * 3.8);
       r.mat.opacity = (1 - f) * 0.45;
     }
+    const p1Pos = game && game.player ? game.player.pos : null;
     const nearKoi = !p1Pos || ((p1Pos.x * p1Pos.x + (p1Pos.z - 11) * (p1Pos.z - 11)) <= 60 * 60);
     if (nearKoi) for (const k of this.koiFish) {
       const a = t * k.spd + k.ph;
